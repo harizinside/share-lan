@@ -192,3 +192,9 @@ def test_explicit_dot_still_allowed(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     mounts = L.build_mounts(["."])
     assert list(mounts) == [tmp_path.name]
+
+
+def test_windows_console_setup_is_noop_off_windows():
+    """The Windows-gated console setup must be a no-op returning True on
+    other platforms, so color/encoding behavior is unchanged there."""
+    assert L.fmt._setup_windows_console() is True

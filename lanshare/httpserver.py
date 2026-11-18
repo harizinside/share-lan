@@ -3,6 +3,7 @@ import json
 import mimetypes
 import os
 import shutil
+import socket
 import time
 import urllib.parse
 import zipfile
@@ -71,6 +72,13 @@ class Handler(BaseHTTPRequestHandler):
     server_version = APP
     sys_version = ""
     timeout = 300
+
+    def handle(self):
+        """Silence normal client disconnects before a request is parsed."""
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
 
     # -- basics -------------------------------------------------------------
     def log_message(self, *a):
@@ -163,6 +171,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.connection.sendfile(f, offset, length)
         except (AttributeError, ValueError, NotImplementedError):
             pass  # platform doesn't support it -> copy manually
+        except OSError as e:
+            raise ConnectionResetError from e  # sendfile failed -> peer is gone
         sent = 0
         f.seek(offset)
         while sent < length:
@@ -535,7 +545,7 @@ class Handler(BaseHTTPRequestHandler):
                 if ext in INLINE_EXT:
                     return self.serve_file(target, name)
                 return self.fail(404, "error.no_preview_for_format")
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             fmt.log(f"{C.dim('[' + self.ip + ']')} {C.warn('client cancelled')}")
             self.close_connection = True
             return
@@ -610,3 +620,13 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        """A client hanging up mid-request (browser preload, health probe,
+        port scan) is routine; log it quietly instead of a traceback."""
+        if isinstance(
+            request,
+            (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, socket.timeout, TimeoutError),
+        ):
+            return
+        super().handle_error(request, client_address)

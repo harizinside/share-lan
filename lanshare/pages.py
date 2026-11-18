@@ -41,7 +41,6 @@ html,body{margin:0;height:100%}
 body{
   background:var(--bg); color:var(--ink); font:14px/1.5 -apple-system,BlinkMacSystemFont,
   "Segoe UI",Inter,Roboto,sans-serif; -webkit-font-smoothing:antialiased;
-  padding-bottom:96px;
 }
 .bgfx{position:fixed;inset:0;z-index:-1;pointer-events:none;
   background:
@@ -75,7 +74,8 @@ a{color:inherit;text-decoration:none}
   stroke-linecap:round;stroke-linejoin:round}
 .iconbtn.txt{font-size:11.5px;font-weight:700;letter-spacing:.02em}
 
-main{max-width:1080px;margin:0 auto;padding:20px 18px 0}
+main{max-width:1080px;margin:0 auto;
+  padding:20px 18px calc(var(--upload-space, 24px) + env(safe-area-inset-bottom))}
 
 /* toolbar */
 .bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
@@ -241,8 +241,18 @@ main{max-width:1080px;margin:0 auto;padding:20px 18px 0}
 .pvhead small{color:var(--muted);font-size:12px;flex:none}
 .pvspring{flex:1}
 .pvhead .btn{height:32px;padding:0 12px;font-size:13px}
+.pvnav{width:32px;height:32px;border-radius:9px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);display:grid;place-items:center;
+  cursor:pointer;flex:none}
+.pvnav svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;
+  stroke-linecap:round;stroke-linejoin:round}
+.pvnav:disabled{opacity:.35;cursor:default}
+.pvcount{color:var(--muted);font-size:12px;flex:none;min-width:44px;
+  text-align:center}
 .pvbody{flex:1;min-height:0;background:#fff}
 .pvbody iframe{width:100%;height:100%;border:0;display:block}
+.pvbody video{width:100%;height:100%;display:block;background:#000;object-fit:contain}
+.pvbody [hidden]{display:none}
 .card .pv{position:absolute;bottom:6px;left:6px;width:28px;height:28px;border-radius:8px;
   background:rgba(0,0,0,.45);color:#fff;display:grid;place-items:center;opacity:0;
   transition:opacity .15s;backdrop-filter:blur(4px)}
@@ -250,8 +260,14 @@ main{max-width:1080px;margin:0 auto;padding:20px 18px 0}
   stroke-linecap:round;stroke-linejoin:round}
 .card:hover .pv{opacity:1}
 @media (hover:none){.card .pv{opacity:1}}
+.pvbox:fullscreen,.pvbox:-webkit-full-screen{width:100vw;height:100vh;border-radius:0}
 @media (max-width:560px){.pvbox{width:100vw;height:100vh;border-radius:0}
-  .pvhead small{display:none}}
+  .pvhead{padding:8px 10px;gap:8px;flex-wrap:wrap}
+  .pvhead b{order:-1;flex:1 1 calc(100% - 44px)}
+  .pvhead small,.pvspring{display:none}
+  #pvPrev{margin-left:auto}
+  .pvnav{width:36px;height:32px}
+  .pvcount{min-width:38px}}
 
 /* toast */
 .toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:104px;z-index:80;
@@ -267,7 +283,7 @@ main{max-width:1080px;margin:0 auto;padding:20px 18px 0}
 @keyframes pulse{50%{transform:scale(1.015)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:560px){
-  main{padding:16px 12px 0}
+  main{padding:16px 12px calc(var(--upload-space, 24px) + env(safe-area-inset-bottom))}
   .top{padding:10px 12px}
   .bar{flex-direction:column;align-items:stretch;gap:10px}
   .crumbs{width:100%}
@@ -423,6 +439,14 @@ async function loadMore(){
   if(!r.ok){ toast(t("loadmore.failed"), true); return; }
   const d=await r.json();
   S.entries=S.entries.concat(d.entries); S.next=d.next_cursor; render();
+}
+async function loadNextPage(){
+  if(S.next===null||S.next===undefined) return false;
+  const r=await fetch(`/api/list?p=${enc(S.path)}&cursor=${S.next}`);
+  if(!r.ok){ toast(t("loadmore.failed"), true); return false; }
+  const d=await r.json();
+  S.entries=S.entries.concat(d.entries); S.next=d.next_cursor;
+  return true;
 }
 const filtered = () => { const q=S.filter.trim().toLowerCase();
   return q ? S.entries.filter(e=>e.name.toLowerCase().includes(q)) : S.entries; };
@@ -599,8 +623,10 @@ document.addEventListener("mouseout", ev=>{
 function syncUpload(){
   const ub=$("#ub"); if(!ub) return;
   ub.hidden = !CFG.canUpload;
-  document.body.style.paddingBottom = CFG.canUpload ? "96px" : "24px";
+  const space = CFG.canUpload ? ub.offsetHeight + 16 : 24;
+  document.documentElement.style.setProperty("--upload-space", `${space}px`);
 }
+if(window.ResizeObserver){ new ResizeObserver(syncUpload).observe($("#ub")); }
 
 /* ---------- polling: the shared list can change any time from the terminal ---------- */
 async function checkRev(){
@@ -627,16 +653,63 @@ function showQR(url, title, sub){
 }
 
 /* ---------- document preview ---------- */
+const PV_ARROWS = {
+  prev:'<svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg>',
+  next:'<svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg>',
+};
+let pvList = [];          /* previewable entries in the current listing, display order */
+let pvIdx = -1;           /* index of the file currently shown */
+function pvNeighbors(){
+  pvList = sorted(filtered()).filter(canPreview);
+  pvIdx = pvList.findIndex(e => e.path === $("#pvTitle").dataset.path);
+}
+function pvShow(i){
+  if(i < 0 || i >= pvList.length) return;
+  showPreview(pvList[i].path);
+}
+async function pvStep(d){
+  pvNeighbors();
+  if(pvIdx < 0) return;
+  /* The listing is paginated. Fetch the following chunk before deciding the
+     current last item has no next preview. */
+  if(d > 0 && pvIdx >= pvList.length-1 && S.next !== null && S.next !== undefined){
+    if(!(await loadNextPage())) return;
+    pvNeighbors();
+    render();
+  }
+  pvShow(pvIdx + d);
+}
+function pvSyncNav(){
+  const at = pvIdx >= 0 ? `${pvIdx+1} / ${pvList.length}` : "";
+  $("#pvPrev").disabled = pvIdx <= 0;
+  $("#pvNext").disabled = pvIdx < 0 || (pvIdx >= pvList.length-1 &&
+    (S.next === null || S.next === undefined));
+  $("#pvCount").textContent = at;
+  $("#pvPrev").style.display = $("#pvNext").style.display =
+    $("#pvCount").style.display = pvList.length ? "" : "none";
+}
 function showPreview(p){
-  $("#pvTitle").textContent = p.split("/").pop();
-  $("#pvFrame").src = `/preview?p=${enc(p)}`;
+  const tEl = $("#pvTitle");
+  tEl.textContent = p.split("/").pop();
+  tEl.dataset.path = p;
+  pvNeighbors();
+  pvSyncNav();
+  const video = isVideo(S.entries.find(e => e.path === p) || {});
+  $("#pvFrame").hidden = video;
+  $("#pvVideo").hidden = !video;
+  if(video) $("#pvVideo").src = `/dl?p=${enc(p)}`;
+  else $("#pvFrame").src = `/preview?p=${enc(p)}`;
   $("#pvDl").href = dlUrl(p);
   $("#pvModal").classList.add("on");
 }
 function hidePreview(){
   if(!$("#pvModal").classList.contains("on")) return;
+  if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
   $("#pvModal").classList.remove("on");
   $("#pvFrame").src = "about:blank";  /* stop any media still playing in the iframe */
+  const video=$("#pvVideo");
+  try{ video.pause(); }catch(e){}
+  video.removeAttribute("src"); video.load();
 }
 
 /* ---------- upload ---------- */
@@ -707,7 +780,19 @@ document.addEventListener("change", ev=>{
 $("#modal").onclick = e => { if(e.target.id==="modal") $("#modal").classList.remove("on"); };
 $("#pvModal").onclick = e => { if(e.target.id==="pvModal") hidePreview(); };
 $("#pvClose").onclick = hidePreview;
+$("#pvPrev").innerHTML = PV_ARROWS.prev; $("#pvNext").innerHTML = PV_ARROWS.next;
+$("#pvPrev").onclick = () => pvStep(-1);
+$("#pvNext").onclick = () => pvStep(1);
+if(document.fullscreenEnabled){
+  $("#pvFull").onclick = () => document.fullscreenElement
+    ? document.exitFullscreen()
+    : $("#pvFull").closest(".pvbox").requestFullscreen();
+} else {
+  $("#pvFull").remove();
+}
 addEventListener("keydown", e=>{ if(e.key==="Escape"){ $("#modal").classList.remove("on"); hidePreview(); }
+  if(e.key==="ArrowLeft" && $("#pvModal").classList.contains("on")) pvStep(-1);
+  if(e.key==="ArrowRight" && $("#pvModal").classList.contains("on")) pvStep(1);
   if(e.key==="/" && document.activeElement!==$("#q")){ e.preventDefault(); $("#q").focus(); } });
 $("#q").oninput = e => { S.filter=e.target.value; render(); };
 $("#themeBtn").onclick = toggleTheme;
@@ -791,10 +876,19 @@ __UPLOAD__
     <header class="pvhead">
       <b id="pvTitle"></b><small data-i18n="preview.unchanged_note">Preview — original file is unchanged</small>
       <span class="pvspring"></span>
+      <button class="pvnav" id="pvPrev" data-i18n-title="preview.prev_title"></button>
+      <span id="pvCount" class="pvcount"></span>
+      <button class="pvnav" id="pvNext" data-i18n-title="preview.next_title"></button>
+      <button class="iconbtn" id="pvFull" data-i18n-title="preview.fullscreen_title">
+        <svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
+      </button>
       <a class="btn" id="pvDl" href="#" data-i18n="preview.download">Download</a>
       <button class="iconbtn" id="pvClose" data-i18n-title="preview.close_title">✕</button>
     </header>
-    <div class="pvbody"><iframe id="pvFrame" data-i18n-title="preview.iframe_title" title="Document preview"></iframe></div>
+    <div class="pvbody">
+      <iframe id="pvFrame" data-i18n-title="preview.iframe_title" title="Document preview"></iframe>
+      <video id="pvVideo" controls controlsList="nofullscreen" playsinline webkit-playsinline preload="metadata" hidden></video>
+    </div>
   </div>
 </div>
 <div class="toasts" id="toasts"></div>

@@ -472,6 +472,44 @@ def test_removed_mount_immediately_inaccessible(tree):
         httpd.server_close()
 
 
+def test_client_disconnect_mid_download_does_not_crash(tree, capsys):
+    """A client aborting a download must not crash the handler thread with a raw
+    OSError from sendfile(); the server logs a normal 'client cancelled' line."""
+    import http.client
+    import socket
+
+    httpd, client = start([tree / "clip.mp4"], [])
+    try:
+        client.login("4815")
+        cookie = client.cookie
+
+        # A raw socket client that hangs up mid-response.
+        conn = http.client.HTTPConnection("127.0.0.1", client.port, timeout=15)
+        conn.request("GET", "/dl?p=clip.mp4", headers={"Cookie": cookie})
+        sock = conn.sock
+        resp = conn.getresponse()
+        resp.read(100)  # a little of the body, then hang up
+        if hasattr(socket, "MSG_NOSIGNAL"):
+            sock.send(b"x", socket.MSG_NOSIGNAL)
+        sock.shutdown(socket.SHUT_RDWR)
+        sock.close()
+
+        # Give the handler thread time to hit the disconnect; then prove it is
+        # alive and healthy with a full normal download over a fresh connection.
+        import time
+
+        time.sleep(0.2)
+        status, _, body = client.get("/dl?p=clip.mp4")
+        assert status == 200
+        assert len(body) == 20000
+        assert not any(
+            "Traceback" in line for line in capsys.readouterr().err.splitlines()
+        )
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_download_does_not_copy_file_anywhere(tree, tmp_path, monkeypatch):
     """The server only ever holds a path. No file ends up in the working folder."""
     work_dir = tmp_path / "work-folder"
