@@ -69,6 +69,13 @@ def test_failure_propagates(installed, monkeypatch):
     assert U.update() == 2
 
 
+def test_binary_release_points_at_the_installer(installed, monkeypatch):
+    """The Rust rewrite ships a binary - there is nothing to pip-install."""
+    monkeypatch.setattr(U, "latest_release_tag", lambda: "v0.1.0")
+    monkeypatch.setattr(U.subprocess, "run", lambda *a, **kw: pytest.fail("must not install"))
+    assert U.update() == 0
+
+
 def test_release_lookup_failure_stops_before_install(monkeypatch):
     monkeypatch.setattr(U, "distribution", lambda _: SimpleNamespace(read_text=lambda _: "{}"))
 
