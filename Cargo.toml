@@ -1,6 +1,6 @@
 [package]
 name = "sharelan"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 description = "Share files over a WiFi/LAN network — recipients just scan a QR or type the IP + a 4-digit code"
