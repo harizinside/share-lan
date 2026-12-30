@@ -30,8 +30,6 @@
   "error.not_found": "Not found.",
   "error.nothing_to_download": "Nothing to download.",
   "error.outside_shared_folder": "Outside the shared folder.",
-  "error.preview_requires_groupdocs": "Document preview requires groupdocs-viewer-net.",
-  "error.render_failed": "Couldn't render this document: {detail}",
   "error.upload_disabled": "Uploads are disabled.",
   "hash.calculating": "Calculating SHA-256…",
   "hash.copied": "SHA-256 copied",

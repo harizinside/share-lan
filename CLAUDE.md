@@ -10,9 +10,8 @@ client install. README.md is the user-facing doc; treat it as authoritative for 
 decisions. CLI/console/banner output is English-only; the served web UI additionally supports a
 runtime English/Indonesian switcher (see `src/i18n.rs` below).
 
-The current branch (`rust-rewrite`) is a **rewrite in Rust**: one static binary, no Python
-runtime. The Python implementation (v0.0.x) is still in `lanshare/` so the two can be compared;
-it is removed when the Rust version merges to `main`.
+It is one static Rust binary. Versions up to v0.0.4 were a Python package; that code only exists
+in the git history.
 
 ## Commands
 
@@ -66,7 +65,7 @@ server.
   against the mounts and must not escape them; this is the security boundary for path traversal
   and outward-pointing symlinks. Always route new file-serving code through `resolve()` rather
   than joining paths manually. `realpath()` resolves symlinks and `..` for paths that don't exist
-  yet; `normpath()` collapses `.`/`..` lexically, the way Python's `os.path.normpath` does.
+  yet; `normpath()` collapses `.`/`..` lexically.
 - **Auth** (`auth.rs`) — 4-digit code auth with per-IP exponential-backoff lockout
   (`Inner::fails`) plus a global failure counter (`Inner::global_fails`) that auto-rotates the
   code after too many attempts LAN-wide.
@@ -77,7 +76,7 @@ server.
   falls back to a streaming (non-resumable) ZIP that writes data descriptors.
   **The local file header has no `reserved` field** — the layout is
   `sig | version(2) | flags(2) | method(2) | time(2) | date(2) | crc(4) | csize(4) | usize(4) |
-  namelen(2) | extralen(2)`, exactly what Python's `zipfile` writes. The central directory *does*
+  namelen(2) | extralen(2)`. The central directory *does*
   have a reserved byte (after `extract_version`). Getting this wrong produces ZIPs that most
   readers reject.
 - **HTTP layer** (`server.rs`) — an `axum` router with hand-written routing (no framework
@@ -97,8 +96,12 @@ server.
   preferring the one that matches the default route.
 - **Console loop** (`console.rs`) — the interactive `ls`/`rm`/`qr`/`q` REPL that runs on stdin
   while the server thread serves requests, letting users add/remove shared paths without
-  restarting. It is skipped when stdin isn't a terminal, or when the process isn't in the
-  foreground (reading from a background terminal would suspend the process).
+  restarting. It is skipped on a terminal the process isn't in the foreground of (reading
+  from it would suspend the process); pipes are fine. A closed stdin doesn't stop the server.
+- **Stopping** (`main.rs`) — `q`/Ctrl-C drop running transfers on purpose. Don't switch to
+  axum's graceful shutdown: it waits for every download, and access must be cut off at once.
+- **Blocking work** — hashing, folder walks, ZIP planning and thumbnails go through `blocking()`
+  in `server.rs`, otherwise they stall every request on that worker thread.
 
 ## Test layout
 
@@ -115,6 +118,7 @@ rather than mocking the HTTP layer — prefer that pattern for new HTTP-facing t
   Range/416/multi-range, ZIP resume, streaming-ZIP mode, uploads, size limits, read-only mode,
   `/sums`, `/urls`, `/qr`, `/thumb`.
 - `tests/test_console.rs` — the `ls`/`rm`/`qr`/`q` REPL.
+- `tests/test_binary.rs` — runs the real program: stopping, upload cleanup, responsiveness.
 
 **Two gotchas when writing HTTP tests:**
 - `#[tokio::test]` defaults to a *single-threaded* runtime. The test client is blocking, so the
@@ -130,9 +134,8 @@ rather than mocking the HTTP layer — prefer that pattern for new HTTP-facing t
   Intel + Apple Silicon, Linux x64 + ARM64 (musl) and uploads them to the GitHub release with
   `SHA256SUMS`.
 - `install.sh` / `install.ps1` — download the prebuilt binary for the platform, verify its
-  SHA-256, put it on `PATH`, and remove the old Python installation.
+  SHA-256, put it on `PATH`, and remove an old v0.0.x (Python) installation.
 - `sharelan update` — downloads the newest release, checks its SHA-256 and replaces the binary in
-  place. A winget install is pointed at `winget upgrade sharelan` instead.
+  place. A winget install is pointed at `winget upgrade harizinside.ShareLan` instead.
 - `packaging/winget/` — the manifest to submit to `microsoft/winget-pkgs` after the first release.
-- `Dockerfile` / `docker-compose.yaml` — the container image (build the Rust binary, ship it in a
-  slim image).
+- The release tag must equal `v` + the version in `Cargo.toml` (also for `-rc.N`); CI checks it.

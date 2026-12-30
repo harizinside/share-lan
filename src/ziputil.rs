@@ -93,7 +93,7 @@ fn file_mode(meta: &std::fs::Metadata) -> u32 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        (meta.permissions().mode() & 0xFFFF) as u32
+        meta.permissions().mode() & 0xFFFF
     }
     #[cfg(not(unix))]
     {
@@ -421,6 +421,7 @@ pub fn stream_zip(
                 yield Ok(axum::body::Bytes::copy_from_slice(&buf[..read]));
             }
             entry.crc = hasher.finalize();
+            entry.size = written; // the file may have changed size since it was listed
             let descriptor = data_descriptor(entry.crc, written, zip64);
             yield Ok(axum::body::Bytes::from(descriptor.clone()));
             offset += written + descriptor.len() as u64;

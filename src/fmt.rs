@@ -1,7 +1,6 @@
 //! Size formatting, ANSI colours and the log/die helpers.
 //!
-//! The colours turn themselves off when stdout isn't a terminal (or `NO_COLOR` is set),
-//! exactly like the Python version did.
+//! The colours turn themselves off when stdout isn't a terminal (or `NO_COLOR` is set).
 
 use std::io::IsTerminal;
 use std::sync::LazyLock;
@@ -149,7 +148,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn human_formats_like_the_python_version() {
+    fn human_picks_a_readable_unit() {
         assert_eq!(human(0), "0 B");
         assert_eq!(human(999), "999 B");
         assert_eq!(human(1024), "1.0 KB");

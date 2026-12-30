@@ -65,4 +65,4 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# No panic = "abort": a panic in one request must never take the whole server down.

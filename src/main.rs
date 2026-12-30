@@ -22,7 +22,11 @@ fn main() {
         Ok(runtime) => runtime,
         Err(err) => die(&format!("couldn't start the runtime: {err}")),
     };
-    if let Err(message) = runtime.block_on(run(args.config())) {
+    let result = runtime.block_on(run(args.config()));
+    // Drops the transfers that are still running. Don't wait long: stopping the server
+    // means access is cut off now.
+    runtime.shutdown_timeout(std::time::Duration::from_millis(500));
+    if let Err(message) = result {
         die(&message);
     }
 }
@@ -114,18 +118,18 @@ async fn run(cfg: Config) -> Result<(), String> {
     }
 
     let app = server::router(state.clone());
-    let shutdown = async move {
-        tokio::select! {
-            _ = shutdown_rx => {}
-            _ = tokio::signal::ctrl_c() => {}
-        }
-    };
-    let result = axum::serve(
+    let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown)
-    .await;
+    );
+    // Deliberately not a graceful shutdown: that would wait for every running download.
+    let result = tokio::select! {
+        result = async { serve.await } => result,
+        // Only an explicit "q" stops the server. When stdin just closes, the sender is
+        // dropped, this pattern doesn't match and the server keeps running.
+        Ok(()) = shutdown_rx => Ok(()),
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    };
 
     if let Some(mut awake) = awake {
         let _ = awake.kill();

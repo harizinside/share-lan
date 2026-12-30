@@ -1,7 +1,6 @@
 //! share·lan - share files over a LAN. One binary, no server, no accounts.
 //!
-//! The crate is split into one module per responsibility, mirroring the layout the
-//! Python version used so both stay easy to compare.
+//! The crate is split into one module per responsibility.
 
 use std::sync::Arc;
 

@@ -25,7 +25,7 @@ use crate::ziputil::{self, Step, ZipPlan};
 
 pub type Shared = Arc<AppState>;
 
-/// The characters Python's `urllib.parse.quote` leaves alone.
+/// Everything is percent-encoded except letters, digits and these characters.
 fn quote_set() -> &'static percent_encoding::AsciiSet {
     use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
     static SET: std::sync::LazyLock<AsciiSet> = std::sync::LazyLock::new(|| {
@@ -43,7 +43,7 @@ pub fn quote(text: &str) -> String {
     percent_encoding::utf8_percent_encode(text, quote_set()).to_string()
 }
 
-/// Parse a query string the way Python's `urllib.parse.parse_qs` does:
+/// Parse a query string or form body:
 /// blank values are dropped, `+` means a space.
 pub fn parse_query(query: &str) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
@@ -146,6 +146,8 @@ struct Req {
     cookie: Option<String>,
     ip: String,
     path: String,
+    /// The path plus the raw query string - where to go back to after logging in.
+    target: String,
     query: HashMap<String, Vec<String>>,
     range: Option<String>,
     host: Option<String>,
@@ -206,6 +208,10 @@ fn build_req(headers: &HeaderMap, uri: &axum::http::Uri, ip: SocketAddr) -> Req 
         cookie,
         ip: ip.ip().to_string(),
         path: uri.path().to_string(),
+        target: uri
+            .path_and_query()
+            .map(|pq| pq.as_str().to_string())
+            .unwrap_or_else(|| "/".to_string()),
         query: parse_query(uri.query().unwrap_or("")),
         range,
         host,
@@ -276,7 +282,21 @@ fn fail_with(req: &Req, status: StatusCode, key: &str, vars: &[(&str, &str)]) ->
     html(status, pages::error_page(status.as_u16(), &msg, &back), req)
 }
 
+/// Where to go after logging in. Only a path on this server is accepted: `//host` would
+/// leave the site, and control characters can't be put in a header.
+fn safe_next(next: &str) -> &str {
+    let local = next.starts_with('/') && !next.starts_with("//") && !next.starts_with("/\\");
+    if local && !next.chars().any(char::is_control) {
+        next
+    } else {
+        "/"
+    }
+}
+
 fn redirect(req: &Req, location: &str) -> Response {
+    // Never trust the caller here: an invalid header value would make the builder fail.
+    let location = HeaderValue::from_bytes(location.as_bytes())
+        .unwrap_or_else(|_| HeaderValue::from_static("/"));
     let mut response = Response::builder()
         .status(StatusCode::FOUND)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -295,7 +315,7 @@ fn unauthorized(req: &Req) -> Response {
     if req.path.starts_with("/api/") {
         return fail(req, StatusCode::UNAUTHORIZED, "error.code_required");
     }
-    let next = quote(&req.path);
+    let next = quote(&req.target);
     redirect(req, &format!("/login?next={next}"))
 }
 
@@ -318,6 +338,12 @@ pub fn router(state: Shared) -> Router {
         .route("/favicon.ico", get(favicon))
         .fallback(not_found)
         .with_state(state)
+}
+
+/// Run slow disk or CPU work (hashing, walking folders, thumbnails) without holding up
+/// the other requests that share this worker thread.
+fn blocking<R>(work: impl FnOnce() -> R) -> R {
+    tokio::task::block_in_place(work)
 }
 
 // ------------------------------------------------------------------ pages
@@ -369,14 +395,9 @@ async fn login_page(
     if auth::valid_session(&state, &req.session_cookie()) {
         return redirect(&req, "/");
     }
-    let mut next = req.qget("next");
-    if next.is_empty() {
-        next = "/".to_string();
-    }
-    if !next.starts_with('/') {
-        next = "/".to_string();
-    }
-    html(StatusCode::OK, pages::login_page("", &next, req.lang), &req)
+    let next = req.qget("next");
+    let next = safe_next(&next);
+    html(StatusCode::OK, pages::login_page("", next, req.lang), &req)
 }
 
 async fn login_submit(
@@ -392,13 +413,8 @@ async fn login_submit(
     }
     let form = parse_query(&String::from_utf8_lossy(&body[..body.len().min(4096)]));
     let code = qget(&form, "code").trim().to_string();
-    let mut next = qget(&form, "next");
-    if next.is_empty() {
-        next = "/".to_string();
-    }
-    if !next.starts_with('/') {
-        next = "/".to_string();
-    }
+    let next = qget(&form, "next");
+    let next = safe_next(&next);
     let wait = auth::lock_left(&state, &req.ip);
     if wait > 0 {
         let msg = i18n::t_with(
@@ -408,13 +424,13 @@ async fn login_submit(
         );
         return html(
             StatusCode::TOO_MANY_REQUESTS,
-            pages::login_page(&msg, &next, req.lang),
+            pages::login_page(&msg, next, req.lang),
             &req,
         );
     }
     if auth::check_code(&state, &req.ip, &code) {
         req.cookie_out = Some(auth::new_session(&state));
-        return redirect(&req, &next);
+        return redirect(&req, next);
     }
     let left = auth::lock_left(&state, &req.ip);
     let msg = if left > 0 {
@@ -428,7 +444,7 @@ async fn login_submit(
     };
     html(
         StatusCode::UNAUTHORIZED,
-        pages::login_page(&msg, &next, req.lang),
+        pages::login_page(&msg, next, req.lang),
         &req,
     )
 }
@@ -490,7 +506,7 @@ async fn api_list(
             return fail(&req, StatusCode::FORBIDDEN, "error.outside_shared_folder");
         }
     };
-    let entries = match mounts::list_entries(&state, &p, target.as_deref()) {
+    let entries = match blocking(|| mounts::list_entries(&state, &p, target.as_deref())) {
         Ok(entries) => entries,
         Err(_) => return fail(&req, StatusCode::NOT_FOUND, "error.folder_not_found"),
     };
@@ -550,7 +566,7 @@ async fn api_zipinfo(
             return fail(&req, StatusCode::NOT_FOUND, "error.not_a_folder");
         }
     }
-    let (count, size, cut) = mounts::total_stats(&state, target.as_deref());
+    let (count, size, cut) = blocking(|| mounts::total_stats(&state, target.as_deref()));
     let resumable = !cut && size <= state.cfg.zip_resume_limit;
     json(
         StatusCode::OK,
@@ -587,7 +603,7 @@ async fn api_hash(
     let Some(path) = target.filter(|p| p.is_file()) else {
         return fail(&req, StatusCode::NOT_FOUND, "error.not_a_file");
     };
-    match thumb::sha256_of(&state, &path) {
+    match blocking(|| thumb::sha256_of(&state, &path)) {
         Ok(digest) => json(
             StatusCode::OK,
             &serde_json::json!({ "sha256": digest }),
@@ -714,13 +730,17 @@ async fn serve_file(
     response
 }
 
+/// How much of a file is read at a time. The 4 KB default of `ReaderStream` costs a
+/// thread hop per 4 KB, which caps the download speed.
+const READ_CHUNK: usize = 256 * 1024;
+
 /// A byte range of a file as a streaming body.
 async fn file_body(path: &Path, start: u64, length: u64) -> std::io::Result<Body> {
     let file = tokio::fs::File::open(path).await?;
     let mut file = file;
     file.seek(std::io::SeekFrom::Start(start)).await?;
     let limited = file.take(length);
-    let stream = tokio_util::io::ReaderStream::new(limited);
+    let stream = tokio_util::io::ReaderStream::with_capacity(limited, READ_CHUNK);
     Ok(Body::from_stream(stream))
 }
 
@@ -769,7 +789,7 @@ async fn serve_zip(
         }
         let mut files = Vec::new();
         for (base, target) in entries {
-            files.extend(mounts::walk_files(&state, &target, &base));
+            files.extend(blocking(|| mounts::walk_files(&state, &target, &base)));
         }
         if files.is_empty() {
             return fail(&req, StatusCode::NOT_FOUND, "error.nothing_to_download");
@@ -789,17 +809,19 @@ async fn serve_zip(
                 return fail(&req, StatusCode::NOT_FOUND, "error.not_found");
             }
         };
-        let files = ziputil::zip_entries(&state, target.as_deref());
+        let files = blocking(|| ziputil::zip_entries(&state, target.as_deref()));
         if files.is_empty() {
             return fail(&req, StatusCode::NOT_FOUND, "error.folder_empty");
         }
         (files, ziputil::zip_name(target.as_deref()), p)
     };
 
-    let total: u64 = files
-        .iter()
-        .map(|(path, _)| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))
-        .sum();
+    let total: u64 = blocking(|| {
+        files
+            .iter()
+            .map(|(path, _)| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))
+            .sum()
+    });
     let disposition = format!("attachment; filename*=UTF-8''{}", quote(&name));
 
     if total > state.cfg.zip_resume_limit {
@@ -825,7 +847,7 @@ async fn serve_zip(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
-    let plan = match zip_plan(&state, &key, &files, total).await {
+    let plan = match blocking(|| zip_plan(&state, &key, &files, total)) {
         Ok(plan) => plan,
         Err(_) => {
             return fail(
@@ -883,7 +905,7 @@ async fn serve_zip(
 }
 
 /// The planned ZIP, cached until the folder changes.
-async fn zip_plan(
+fn zip_plan(
     state: &AppState,
     key: &str,
     files: &[(PathBuf, String)],
@@ -1030,7 +1052,7 @@ async fn serve_urls(
     };
     let code = state.read(|inner| inner.code.clone());
     let mut lines = Vec::new();
-    for (_, arc) in ziputil::zip_entries(&state, target.as_deref()) {
+    for (_, arc) in blocking(|| ziputil::zip_entries(&state, target.as_deref())) {
         let rel = if p.is_empty() {
             arc
         } else {
@@ -1070,12 +1092,15 @@ async fn serve_sums(
             return fail(&req, StatusCode::FORBIDDEN, "error.outside_shared_folder");
         }
     };
-    let mut out = Vec::new();
-    for (path, arc) in ziputil::zip_entries(&state, target.as_deref()) {
-        if let Ok(digest) = thumb::sha256_of(&state, &path) {
-            out.push(format!("{digest}  {}", arc.replace('\\', "/")));
-        }
-    }
+    let out: Vec<String> = blocking(|| {
+        ziputil::zip_entries(&state, target.as_deref())
+            .into_iter()
+            .filter_map(|(path, arc)| {
+                let digest = thumb::sha256_of(&state, &path).ok()?;
+                Some(format!("{digest}  {}", arc.replace('\\', "/")))
+            })
+            .collect()
+    });
     let body = if out.is_empty() {
         String::new()
     } else {
@@ -1094,7 +1119,7 @@ async fn serve_sums(
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{name}\""),
+            format!("attachment; filename*=UTF-8''{}", quote(&name)),
         );
     let headers = response.headers_mut().unwrap();
     if let Some(token) = &req.cookie_out {
@@ -1129,7 +1154,7 @@ async fn serve_thumb(
     let Some(path) = target.filter(|p| p.is_file()) else {
         return fail(&req, StatusCode::NOT_FOUND, "error.not_a_file");
     };
-    let Some((data, ctype)) = thumb::make_thumb(&state, &path, 360) else {
+    let Some((data, ctype)) = blocking(|| thumb::make_thumb(&state, &path, 360)) else {
         return fail(&req, StatusCode::NOT_FOUND, "error.no_thumbnail");
     };
     let mut response = Response::builder()
@@ -1286,23 +1311,23 @@ async fn upload(
     }
 
     let name = mounts::safe_upload_name(&req.qget("name"));
-    let dest = unique_path(&folder, &name);
-    let tmp = dest.with_extension(format!(
-        "{}part",
-        dest.extension()
-            .map(|e| format!("{}.", e.to_string_lossy()))
-            .unwrap_or_default()
-    ));
-    let tmp = if tmp == dest {
-        dest.with_file_name(format!("{name}.part"))
-    } else {
-        tmp
+    let (dest, file, mut part) = match reserve_upload(&folder, &name) {
+        Ok(reserved) => reserved,
+        Err(err) => {
+            fmt::log(&format!(
+                "{} upload {} {}: {err}",
+                C::dim(&format!("[{}]", req.ip)),
+                name,
+                C::bad("failed")
+            ));
+            drain(body, Some(length)).await;
+            return fail(&req, StatusCode::FORBIDDEN, "error.folder_not_writable");
+        }
     };
 
-    let written = match write_upload(body, &tmp, length).await {
+    let written = match write_upload(body, tokio::fs::File::from_std(file), length).await {
         Ok(written) => written,
         Err(err) => {
-            let _ = std::fs::remove_file(&tmp);
             fmt::log(&format!(
                 "{} upload {} {}: {err}",
                 C::dim(&format!("[{}]", req.ip)),
@@ -1313,11 +1338,9 @@ async fn upload(
         }
     };
     if written != length {
-        let _ = std::fs::remove_file(&tmp);
         return fail(&req, StatusCode::BAD_REQUEST, "error.file_not_readable");
     }
-    if let Err(err) = std::fs::rename(&tmp, &dest) {
-        let _ = std::fs::remove_file(&tmp);
+    if let Err(err) = std::fs::rename(&part.path, &dest) {
         fmt::log(&format!(
             "{} upload {} {}: {err}",
             C::dim(&format!("[{}]", req.ip)),
@@ -1330,6 +1353,7 @@ async fn upload(
             "error.file_not_readable",
         );
     }
+    part.done = true;
     let final_name = dest
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1368,9 +1392,46 @@ async fn drain(body: Body, length: Option<u64>) {
     }
 }
 
-/// Write the request body to a temporary file, then move it into place.
-async fn write_upload(body: Body, tmp: &Path, length: u64) -> std::io::Result<u64> {
-    let mut file = tokio::fs::File::create(tmp).await?;
+/// The temporary file of an upload. It is deleted when the upload doesn't finish - also
+/// when the sender hangs up or the server stops halfway.
+struct PartFile {
+    path: PathBuf,
+    done: bool,
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Pick a free name and create its `.part` file. Creating it claims the name, so two
+/// people sending `image.jpg` at the same moment never write to the same file.
+fn reserve_upload(
+    folder: &Path,
+    name: &str,
+) -> std::io::Result<(PathBuf, std::fs::File, PartFile)> {
+    loop {
+        let dest = unique_path(folder, name);
+        let path = part_path(&dest);
+        match std::fs::File::create_new(&path) {
+            Ok(file) => return Ok((dest, file, PartFile { path, done: false })),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn part_path(dest: &Path) -> PathBuf {
+    let mut path = dest.as_os_str().to_os_string();
+    path.push(".part");
+    PathBuf::from(path)
+}
+
+/// Write the request body to the upload's temporary file.
+async fn write_upload(body: Body, mut file: tokio::fs::File, length: u64) -> std::io::Result<u64> {
     let mut stream = body.into_data_stream();
     let mut written = 0u64;
     use futures_util::StreamExt;
@@ -1388,8 +1449,9 @@ async fn write_upload(body: Body, tmp: &Path, length: u64) -> std::io::Result<u6
 
 /// Don't overwrite an existing file - add " (2)" instead.
 fn unique_path(folder: &Path, name: &str) -> PathBuf {
+    let taken = |path: &Path| path.exists() || part_path(path).exists();
     let dest = folder.join(name);
-    if !dest.exists() {
+    if !taken(&dest) {
         return dest;
     }
     let (stem, ext) = match name.rfind('.') {
@@ -1399,7 +1461,7 @@ fn unique_path(folder: &Path, name: &str) -> PathBuf {
     let mut i = 2;
     loop {
         let candidate = folder.join(format!("{stem} ({i}){ext}"));
-        if !candidate.exists() {
+        if !taken(&candidate) {
             return candidate;
         }
         i += 1;
@@ -1464,7 +1526,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_range_matches_the_python_behaviour() {
+    fn parse_range_handles_every_form() {
         assert_eq!(
             parse_range(Some("bytes=0-99"), 1000),
             RangeSpec::Bytes(0, 99)
@@ -1489,6 +1551,34 @@ mod tests {
         assert_eq!(parse_range(Some("bytes=2000-"), 1000), RangeSpec::Unsat);
         assert_eq!(parse_range(None, 1000), RangeSpec::None);
         assert_eq!(parse_range(Some("goat=0-9"), 1000), RangeSpec::None);
+    }
+
+    #[test]
+    fn safe_next_only_accepts_paths_on_this_server() {
+        assert_eq!(safe_next("/dl?p=a b.txt"), "/dl?p=a b.txt");
+        for bad in [
+            "",
+            "x",
+            "//evil.example",
+            "/\\evil.example",
+            "/\nX",
+            "/\r\nA: b",
+        ] {
+            assert_eq!(safe_next(bad), "/", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn two_uploads_with_one_name_get_their_own_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _f1, part1) = reserve_upload(dir.path(), "image.jpg").unwrap();
+        let (second, _f2, _part2) = reserve_upload(dir.path(), "image.jpg").unwrap();
+        assert_ne!(first, second);
+        let path = part1.path.clone();
+        assert!(path.exists());
+        drop(_f1);
+        drop(part1);
+        assert!(!path.exists(), "an unfinished upload must be cleaned up");
     }
 
     #[test]

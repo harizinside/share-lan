@@ -68,6 +68,51 @@ async fn url_code_is_stripped_from_the_main_page() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn login_goes_back_to_the_full_link() {
+    let tree = Tree::new();
+    let server = start(config(tree.mount_paths())).await;
+    let mut client = server.client();
+    let reply = client.get("/dl?p=Documents%2Fnotes.txt&dl=1");
+    let location = reply.header("location").unwrap().to_string();
+    assert_eq!(
+        location,
+        "/login?next=/dl%3Fp%3DDocuments%252Fnotes.txt%26dl%3D1"
+    );
+    let next = location.split_once("next=").unwrap().1;
+    let reply = client.request(
+        "POST",
+        "/login",
+        Some(format!("code=4815&next={next}").as_bytes()),
+        &[],
+    );
+    assert_eq!(
+        reply.header("location"),
+        Some("/dl?p=Documents%2Fnotes.txt&dl=1")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hostile_next_cannot_crash_or_redirect_away() {
+    let tree = Tree::new();
+    let server = start(config(tree.mount_paths())).await;
+    for next in [
+        "/%0aX",
+        "/%0d%0aSet-Cookie:%20a=b",
+        "//evil.example",
+        "/%5Cevil.example",
+    ] {
+        let mut client = server.client();
+        let body = format!("code=4815&next={next}");
+        let reply = client.request("POST", "/login", Some(body.as_bytes()), &[]);
+        assert_eq!(reply.status, 302, "{next}");
+        assert_eq!(reply.header("location"), Some("/"), "{next}");
+    }
+    let mut client = server.client();
+    client.login("4815");
+    assert_eq!(client.get("/api/list").status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rate_limit_locks_after_five_failures() {
     let tree = Tree::new();
     let server = start(config(tree.mount_paths())).await;

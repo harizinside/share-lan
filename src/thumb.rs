@@ -1,8 +1,7 @@
 //! Checksums and in-memory image thumbnails.
 //!
 //! AVIF is deliberately not decoded - it would need a native library - so those
-//! images fall back to the file icon in the UI, exactly like the Python version
-//! did when the decoder was missing.
+//! images fall back to the file icon in the UI.
 
 use std::io::Read;
 use std::path::Path;

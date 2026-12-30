@@ -96,12 +96,10 @@ pub fn find_addresses() -> Vec<Addr> {
         }
     }
     if seen.is_empty() {
-        if let Ok(name) = std::env::var("HOSTNAME") {
-            if let Ok(addrs) = (name.as_str(), 0u16).to_socket_addrs() {
-                for addr in addrs {
-                    if let IpAddr::V4(v4) = addr.ip() {
-                        seen.push((v4.to_string(), String::new()));
-                    }
+        if let Ok(addrs) = (hostname().as_str(), 0u16).to_socket_addrs() {
+            for addr in addrs {
+                if let IpAddr::V4(v4) = addr.ip() {
+                    seen.push((v4.to_string(), String::new()));
                 }
             }
         }
@@ -146,10 +144,23 @@ pub fn local_hostname(port: u16) -> Option<String> {
     }
 }
 
+/// This machine's name. Shells rarely export `HOSTNAME`, so ask the system.
+#[cfg(unix)]
 pub fn hostname() -> String {
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_default()
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is valid for its length; the last byte is never handed out, so
+    // the name is always NUL-terminated.
+    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } == 0;
+    if !ok {
+        return String::new();
+    }
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(0);
+    String::from_utf8_lossy(&buf[..end]).into_owned()
+}
+
+#[cfg(not(unix))]
+pub fn hostname() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -168,6 +179,11 @@ mod tests {
         let plain = score(Ipv4Addr::new(192, 168, 1, 10), "en0", false);
         let vpn = score(Ipv4Addr::new(192, 168, 1, 10), "utun3", false);
         assert!(plain > vpn);
+    }
+
+    #[test]
+    fn the_hostname_is_known_without_a_shell_variable() {
+        assert!(!hostname().is_empty());
     }
 
     #[test]

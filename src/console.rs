@@ -27,7 +27,7 @@ pub fn console_available() -> bool {
 
 /// The two things that decide whether commands may be read.
 pub fn console_allowed(is_terminal: bool, is_foreground: bool) -> bool {
-    is_terminal && is_foreground
+    !is_terminal || is_foreground
 }
 
 /// On Unix, reading from a terminal that isn't in the foreground would suspend us.

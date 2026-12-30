@@ -30,8 +30,6 @@
   "error.not_found": "Nggak ketemu.",
   "error.nothing_to_download": "Nggak ada yang bisa di-download.",
   "error.outside_shared_folder": "Di luar folder yang dibagikan.",
-  "error.preview_requires_groupdocs": "Preview dokumen butuh groupdocs-viewer-net.",
-  "error.render_failed": "Dokumen nggak bisa di-render: {detail}",
   "error.upload_disabled": "Upload dimatiin.",
   "hash.calculating": "Ngitung SHA-256...",
   "hash.copied": "SHA-256 disalin",

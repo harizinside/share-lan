@@ -4,6 +4,8 @@
 # compiler, no package manager needed.
 #
 #   curl -LsSf https://raw.githubusercontent.com/harizinside/share-lan/main/install.sh | sh
+#
+# Set SHARELAN_VERSION (e.g. v0.1.0-rc.1) to install a specific release.
 
 set -eu
 
@@ -26,8 +28,15 @@ need() {
 }
 
 need curl
-need tar
-need sha256sum
+
+# macOS ships shasum; most Linux systems ship sha256sum.
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256() { sha256sum "$1" | awk '{print $1}'; }
+elif command -v shasum >/dev/null 2>&1; then
+    sha256() { shasum -a 256 "$1" | awk '{print $1}'; }
+else
+    err "sha256sum or shasum is required but neither was found."
+fi
 
 os_name=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m)
@@ -51,30 +60,22 @@ case "$asset" in
     *arm64) asset=$(echo "$asset" | sed 's/arm64/aarch64/') ;;
 esac
 
-info "Looking for the latest release…"
-tag=""
-for candidate in $(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" \
-    | grep -o '"tag_name": *"[^"]*"' \
-    | sed 's/.*"tag_name": *"//; s/"$//'); do
-    # Only the releases that ship a binary have a SHA256SUMS file.
-    if curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$candidate" \
-        | grep -q '"name": *"SHA256SUMS"'; then
-        tag="$candidate"
-        break
-    fi
-done
-[ -n "$tag" ] || err "No release with a downloadable binary was found yet."
+version="${SHARELAN_VERSION:-}"
+if [ -n "$version" ]; then
+    base="https://github.com/$REPO/releases/download/$version"
+else
+    base="https://github.com/$REPO/releases/latest/download"
+fi
 
-info "Downloading sharelan $tag ($asset)…"
+info "Downloading sharelan ${version:-(latest release)} ($asset)…"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-base="https://github.com/$REPO/releases/download/$tag"
-curl -fsSL -o "$tmp/$asset" "$base/$asset" || err "The download failed."
+curl -fsSL -o "$tmp/$asset" "$base/$asset" || err "The download failed: $base/$asset"
 curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || err "The checksum file is missing."
 
 expected=$(grep -E "[[:space:]]\*?$asset\$" "$tmp/SHA256SUMS" | awk '{print $1}' | head -1)
 [ -n "$expected" ] || err "$asset is not listed in SHA256SUMS."
-actual=$(sha256sum "$tmp/$asset" | awk '{print $1}')
+actual=$(sha256 "$tmp/$asset")
 if [ "$expected" != "$actual" ]; then
     err "Checksum mismatch - the download was corrupted, nothing was installed."
 fi

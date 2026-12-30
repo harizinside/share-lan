@@ -97,17 +97,26 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          merge-multiple: true # all binaries directly in dist/, not one folder each
+      - name: Check that the tag matches the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
       - name: Checksums
         run: |
           cd dist
-          sha256sum * > SHA256SUMS
+          sha256sum sharelan-* > SHA256SUMS
           cat SHA256SUMS
       - name: Create the release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*/*
+            dist/sharelan-*
             dist/SHA256SUMS
+          fail_on_unmatched_files: true
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-rc.') }}

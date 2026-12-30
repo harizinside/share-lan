@@ -36,7 +36,7 @@ pub struct Entry {
     pub kind: &'static str,
 }
 
-/// Lexical normalisation: collapse "." and "..", the way Python's `os.path.normpath` does.
+/// Lexical normalisation: collapse "." and "..".
 pub fn normpath(path: &Path) -> PathBuf {
     let mut prefix: Option<OsString> = None;
     let mut rooted = false;
@@ -142,8 +142,12 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// Does this path component look like a Windows drive spec (`C:`) or a UNC prefix?
+/// Does this path component look like a Windows drive spec (`C:`)? Elsewhere that is just
+/// an ordinary file name.
 fn looks_like_drive(part: &str) -> bool {
+    if cfg!(not(windows)) {
+        return false;
+    }
     let bytes = part.as_bytes();
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
@@ -185,12 +189,21 @@ pub fn can_upload_here(state: &AppState, target: Option<&Path>) -> bool {
     }
 }
 
+/// Ask the system whether *this user* has access - the mode bits alone don't say who
+/// they apply to.
+#[cfg(unix)]
+fn has_access(path: &Path, mode: libc::c_int) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: the path is a valid NUL-terminated string.
+    unsafe { libc::access(path.as_ptr(), mode) == 0 }
+}
+
 #[cfg(unix)]
 pub fn is_writable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .map(|m| m.permissions().mode() & 0o222 != 0)
-        .unwrap_or(false)
+    has_access(path, libc::W_OK)
 }
 
 #[cfg(not(unix))]
@@ -612,10 +625,7 @@ pub fn mount_names(mounts: &[Mount]) -> Vec<String> {
 
 #[cfg(unix)]
 fn is_readable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .map(|m| m.permissions().mode() & 0o444 != 0)
-        .unwrap_or(false)
+    has_access(path, libc::R_OK)
 }
 
 #[cfg(not(unix))]

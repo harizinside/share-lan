@@ -29,8 +29,9 @@ fn configured(tree: &Tree) -> Arc<AppState> {
 }
 
 #[test]
-fn console_is_only_used_on_a_terminal_in_the_foreground() {
-    assert!(!console_allowed(false, true)); // a pipe is fine to read, but not a terminal
+fn console_is_not_used_on_a_background_terminal() {
+    assert!(console_allowed(false, true)); // pipes and files are always safe to read
+    assert!(console_allowed(false, false));
     assert!(!console_allowed(true, false)); // a background process must not read
     assert!(console_allowed(true, true));
 }

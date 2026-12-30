@@ -1,13 +1,7 @@
-__pycache__/
-*.pyc
+# Unfinished uploads
 *.part
-.venv/
-.pytest_cache/
-.ruff_cache/
+
 .DS_Store
-dist/
-build/
-*.egg-info/
 
 # Rust
 /target/

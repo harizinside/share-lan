@@ -11,7 +11,7 @@ const UPLOAD_BAR: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/asse
 const ERROR_PAGE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/error.html"));
 const LOGIN_PAGE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/login.html"));
 
-/// Escape text for HTML, the way Python's `html.escape(quote=True)` does.
+/// Escape text for HTML, quotes included.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {

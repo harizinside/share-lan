@@ -53,7 +53,9 @@ impl Tree {
     }
 
     pub fn path(&self, rel: &str) -> PathBuf {
-        self.dir.path().join(rel)
+        // The server reports real paths; the temp dir itself can be a symlink (macOS) or a
+        // short 8.3 name (Windows).
+        mounts::realpath(self.dir.path()).join(rel)
     }
 
     /// The four mounts the HTTP tests share.

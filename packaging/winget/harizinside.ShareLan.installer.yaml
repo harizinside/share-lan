@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+
+PackageIdentifier: harizinside.ShareLan
+PackageVersion: 0.1.0
+InstallerType: portable
+Commands:
+  - sharelan
+ReleaseDate: 2026-12-30
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/harizinside/share-lan/releases/download/v0.1.0/sharelan-windows-x86_64.exe
+    InstallerSha256: REPLACE_WITH_THE_SHA256_FROM_THE_RELEASE
+ManifestType: installer
+ManifestVersion: 1.6.0

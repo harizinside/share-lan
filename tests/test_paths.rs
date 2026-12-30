@@ -32,6 +32,7 @@ fn rejects_path_outside_mount() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn rejects_windows_drive_paths() {
     let tree = Tree::new();
@@ -42,6 +43,15 @@ fn rejects_windows_drive_paths() {
             "{p} should be denied"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_colon_in_a_file_name_is_fine_outside_windows() {
+    let tree = Tree::new();
+    std::fs::write(tree.path("Documents/a: note.txt"), "x").unwrap();
+    let (state, _) = mounted(&tree);
+    assert!(resolve(&state, "Documents/a: note.txt").is_ok());
 }
 
 #[test]
