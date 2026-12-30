@@ -1,76 +1,99 @@
 #!/bin/sh
-# Installer for lanshare (share-lan) — macOS, Ubuntu, Fedora, and other Linux.
-# Only needs Python (>=3.9) already on the system. Doesn't install any other
-# package manager (uv, pipx, etc.) and doesn't need git.
+# Installer for share·lan (share-lan) — macOS, Ubuntu, Fedora, and other Linux.
+# Downloads the prebuilt binary from the latest GitHub release. No Python, no
+# compiler, no package manager needed.
 #
 #   curl -LsSf https://raw.githubusercontent.com/harizinside/share-lan/main/install.sh | sh
 
 set -eu
 
-REPO_TARBALL="https://github.com/harizinside/share-lan/archive/refs/heads/main.tar.gz"
-INSTALL_DIR="$HOME/.local/share/lanshare"
-VENV_DIR="$INSTALL_DIR/venv"
-BIN_DIR="$HOME/.local/bin"
+REPO="harizinside/share-lan"
+INSTALL_DIR="${SHARELAN_INSTALL_DIR:-$HOME/.local/share/sharelan}"
+BIN_DIR="${SHARELAN_BIN_DIR:-$HOME/.local/bin}"
+OLD_DIR="$HOME/.local/share/lanshare"
 
 err() {
     echo "✗ $1" >&2
     exit 1
 }
 
-find_python() {
-    for candidate in python3 python; do
-        if command -v "$candidate" >/dev/null 2>&1; then
-            ok=$("$candidate" -c 'import sys; print(1 if sys.version_info >= (3, 9) else 0)' 2>/dev/null || echo 0)
-            if [ "$ok" = "1" ]; then
-                echo "$candidate"
-                return 0
-            fi
-        fi
-    done
-    return 1
+info() {
+    echo "→ $1"
 }
 
-PYTHON=$(find_python) || {
-    echo "✗ Python 3.9+ was not found on your system." >&2
-    echo "" >&2
-    if command -v brew >/dev/null 2>&1 || [ "$(uname -s)" = "Darwin" ]; then
-        echo "  macOS:  brew install python3" >&2
-    fi
-    if command -v apt >/dev/null 2>&1; then
-        echo "  Ubuntu/Debian:  sudo apt install python3 python3-venv python3-pip" >&2
-    fi
-    if command -v dnf >/dev/null 2>&1; then
-        echo "  Fedora:  sudo dnf install python3 python3-pip" >&2
-    fi
-    echo "" >&2
-    echo "  Install Python first, then run this installer again." >&2
-    exit 1
+need() {
+    command -v "$1" >/dev/null 2>&1 || err "$1 is required but was not found."
 }
 
-echo "→ Using $($PYTHON --version 2>&1) ($PYTHON)"
+need curl
+need tar
+need sha256sum
 
-mkdir -p "$INSTALL_DIR"
+os_name=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m)
+case "$os_name" in
+    linux)
+        asset="sharelan-linux-$arch"
+        ;;
+    darwin)
+        asset="sharelan-macos-$arch"
+        ;;
+    *)
+        err "$os_name is not supported. Windows? Use install.ps1 instead."
+        ;;
+esac
+case "$arch" in
+    x86_64 | aarch64 | arm64) ;;
+    *) err "$arch is not supported." ;;
+esac
+# arm64 is what some systems call aarch64
+case "$asset" in
+    *arm64) asset=$(echo "$asset" | sed 's/arm64/aarch64/') ;;
+esac
 
-echo "→ Creating an isolated virtualenv at $VENV_DIR"
-if ! "$PYTHON" -m venv "$VENV_DIR"; then
-    echo "" >&2
-    echo "✗ Failed to create the virtualenv." >&2
-    if command -v apt >/dev/null 2>&1; then
-        echo "  Try: sudo apt install python3-venv" >&2
+info "Looking for the latest release…"
+tag=""
+for candidate in $(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" \
+    | grep -o '"tag_name": *"[^"]*"' \
+    | sed 's/.*"tag_name": *"//; s/"$//'); do
+    # Only the releases that ship a binary have a SHA256SUMS file.
+    if curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$candidate" \
+        | grep -q '"name": *"SHA256SUMS"'; then
+        tag="$candidate"
+        break
     fi
-    exit 1
+done
+[ -n "$tag" ] || err "No release with a downloadable binary was found yet."
+
+info "Downloading sharelan $tag ($asset)…"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+base="https://github.com/$REPO/releases/download/$tag"
+curl -fsSL -o "$tmp/$asset" "$base/$asset" || err "The download failed."
+curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || err "The checksum file is missing."
+
+expected=$(grep -E "[[:space:]]\*?$asset\$" "$tmp/SHA256SUMS" | awk '{print $1}' | head -1)
+[ -n "$expected" ] || err "$asset is not listed in SHA256SUMS."
+actual=$(sha256sum "$tmp/$asset" | awk '{print $1}')
+if [ "$expected" != "$actual" ]; then
+    err "Checksum mismatch - the download was corrupted, nothing was installed."
+fi
+info "Checksum verified."
+
+mkdir -p "$INSTALL_DIR" "$BIN_DIR"
+mv "$tmp/$asset" "$INSTALL_DIR/sharelan"
+chmod +x "$INSTALL_DIR/sharelan"
+rm -f "$BIN_DIR/sharelan" "$BIN_DIR/lanshare"
+ln -sf "$INSTALL_DIR/sharelan" "$BIN_DIR/sharelan"
+
+# The old Python install is replaced by the binary.
+if [ -d "$OLD_DIR" ]; then
+    info "Removing the old Python installation…"
+    rm -rf "$OLD_DIR"
 fi
 
-echo "→ Installing lanshare from $REPO_TARBALL"
-"$VENV_DIR/bin/pip" install --quiet --upgrade pip
-"$VENV_DIR/bin/pip" install --quiet --upgrade --force-reinstall "$REPO_TARBALL"
-
-mkdir -p "$BIN_DIR"
-ln -sf "$VENV_DIR/bin/lanshare" "$BIN_DIR/lanshare"
-ln -sf "$VENV_DIR/bin/sharelan" "$BIN_DIR/sharelan"
-
 echo ""
-echo "✓ lanshare installed at $BIN_DIR/lanshare"
+echo "✓ sharelan installed at $BIN_DIR/sharelan"
 
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;

@@ -1,0 +1,67 @@
+[package]
+name = "sharelan"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Share files over a WiFi/LAN network — recipients just scan a QR or type the IP + a 4-digit code"
+license = "MIT"
+repository = "https://github.com/harizinside/share-lan"
+default-run = "sharelan"
+
+[lib]
+name = "sharelan"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sharelan"
+path = "src/main.rs"
+
+[dependencies]
+async-stream = "0.3"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json", "form"] }
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+crc32fast = "1"
+futures-core = "0.3"
+kamadak-exif = "0.6"
+if-addrs = "0.13"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico"] }
+mime_guess = "2"
+percent-encoding = "2"
+qrcode = { version = "0.14", default-features = false }
+rand = "0.9"
+# The TLS provider for ureq's rustls: ring builds with a C compiler only, so the
+# Linux/macOS cross-builds don't need cmake for aws-lc-sys.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "fs"] }
+tokio-util = { version = "0.7", features = ["io"] }
+# ureq's default "rustls" feature pulls in aws-lc-sys, which needs cmake to
+# cross-compile. The provider comes from the direct rustls dependency above.
+ureq = { version = "3", default-features = false, features = [
+    "gzip",
+    "json",
+    "rustls-no-provider",
+    "rustls-webpki-roots",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_System_Console", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3"
+zip = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

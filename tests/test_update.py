@@ -13,7 +13,7 @@ U = importlib.import_module("lanshare.update")
 def installed(monkeypatch):
     monkeypatch.setattr(U, "distribution", lambda _: SimpleNamespace(read_text=lambda _: "{}"))
     monkeypatch.setattr(U.importlib.util, "find_spec", lambda _: object())
-    monkeypatch.setattr(U, "latest_release_tag", lambda: "v9.9.9")
+    monkeypatch.setattr(U, "latest_release_tag", lambda: "v0.0.9")
 
 
 def test_update_dispatch(monkeypatch):
@@ -38,7 +38,7 @@ def test_pip_targets_current_python(installed, monkeypatch):
     )
     assert U.update() == 0
     assert calls[0][:4] == [U.sys.executable, "-m", "pip", "install"]
-    assert calls[0][-1] == f"https://github.com/{U.REPO}/archive/refs/tags/v9.9.9.tar.gz"
+    assert calls[0][-1] == f"https://github.com/{U.REPO}/archive/refs/tags/v0.0.9.tar.gz"
 
 
 def test_uv_fallback(installed, monkeypatch):

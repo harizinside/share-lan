@@ -4,125 +4,135 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`share·lan` is a Python LAN file-sharing server, packaged as `lanshare/`. You point it at
-files/folders, it serves them over HTTP to anyone on the same WiFi/LAN via a 4-digit access code
-or QR scan — no cloud, no accounts, no client install. README.md is the user-facing doc; treat it
-as authoritative for behavior/UX decisions. CLI/console/log output is English-only; the served web
-UI additionally supports a runtime English/Indonesian switcher (see `lanshare/i18n.py` below).
+`share·lan` is a LAN file-sharing server. You point it at files/folders, it serves them over HTTP
+to anyone on the same WiFi/LAN via a 4-digit access code or QR scan — no cloud, no accounts, no
+client install. README.md is the user-facing doc; treat it as authoritative for behavior/UX
+decisions. CLI/console/banner output is English-only; the served web UI additionally supports a
+runtime English/Indonesian switcher (see `src/i18n.rs` below).
+
+The current branch (`rust-rewrite`) is a **rewrite in Rust**: one static binary, no Python
+runtime. The Python implementation (v0.0.x) is still in `lanshare/` so the two can be compared;
+it is removed when the Rust version merges to `main`.
 
 ## Commands
 
 ```bash
-uv run --group dev ruff check .      # lint
-uv run --group dev ruff format .     # format
-uv run --group dev pytest            # run all tests (109 tests, ~3s)
-uv run --group dev pytest tests/test_http.py::test_name   # run a single test
-uv run --group dev pytest tests/test_zip.py                # run one file's tests
-
-uv run lanshare ~/some/file.txt      # run the server (console-script from pyproject.toml)
-uv tool install --editable . && lanshare ...   # install once, then call `lanshare` from anywhere
+cargo build              # build (debug)
+cargo build --release    # build (optimised)
+cargo test               # run all tests
+cargo test --test test_http        # run one file's tests
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all
+cargo run -- ~/some/file.txt        # run the server
 ```
 
-Runtime deps (`qrcode`, `pillow`, `pypdfium2`) and dev deps (`pytest`, `ruff`) both live in
-`pyproject.toml` (`[project.dependencies]` and the `dev` dependency-group respectively) — there's
-no separate PEP 723 header to keep in sync anymore. Pillow (thumbnails) and pypdfium2 (PDF
-thumbnails) are guarded at import time by `HAVE_PIL`/`HAVE_PDF` in `lanshare/thumb.py` and no-op
-without them. `groupdocs-viewer-net` (Office-document `/preview` rendering) is a true optional
-extra — `[project.optional-dependencies] viewer` — installed via `uv run --extra viewer`; guarded
-by `HAVE_GROUPDOCS` in `lanshare/preview.py`.
+There is no build step for the web UI: `assets/` is embedded into the binary by `build.rs`.
 
 ## Architecture
 
-The app is a package, `lanshare/`, split into one module per responsibility. The import graph is
-a strict DAG (no cycles) — each row only imports from rows above it:
+The app is a Rust crate at the repo root, split into one module per responsibility:
 
-| Module | Responsibility |
+|Module|Responsibility|
 |---|---|
-| `state.py` | Top-level constants and the single `State`/`ST` singleton (all cross-thread state) |
-| `i18n.py` | Loads `locales/*.json` into a translation table (`t()`, `get_lang()`, `LANGS`) for the recipient-facing web UI — English default, other languages optional and contributor-addable |
-| `fmt.py` | Size formatting, ANSI color helper `C`, `log`/`die` |
-| `qr.py` | QR matrix/SVG/ASCII rendering |
-| `network.py` | Picks which local IP to advertise (scores interfaces, prefers the default route) |
-| `mounts.py` | Path <-> display-name mapping, path-traversal guard (`resolve`, `Denied`, `Missing`), directory listing/stats |
-| `thumb.py` | `HAVE_PIL` + checksums (`crc32_of`, `sha256_of`) + in-memory thumbnail cache |
-| `banner.py` | The terminal banner printed on startup / `qr` console command |
-| `ziputil.py` | The resumable-ZIP engine (byte-exact plan + emit) |
-| `preview.py` | `/preview` document rendering — GroupDocs.Viewer for Office formats when installed (optional `viewer` extra), guarded by `HAVE_GROUPDOCS` |
-| `pages.py` | All served HTML/CSS/JS as inline string templates |
-| `auth.py` | 4-digit code auth, session cookies, brute-force lockout |
-| `console.py` | The interactive `ls`/`rm`/`qr`/`q` REPL on stdin |
-| `httpserver.py` | `Handler`/`Server` — the actual HTTP routing |
-| `cli.py` | argparse, `configure()`, `main()` |
-| `update.py` | `sharelan update` — reinstalls from the latest tagged GitHub release via pip/uv |
+|`state.rs`|Top-level constants and the `AppState` (all cross-thread state) plus the `Config` (CLI flags)|
+|`i18n.rs`|Loads the embedded `assets/locales/*.json` into a translation table (`t()`, `t_with()`, `get_lang()`)|
+|`fmt.rs`|Size formatting (`human()`), ANSI color helper `C`, `log()`/`die()`|
+|`qr.rs`|QR matrix/SVG/ASCII rendering|
+|`network.rs`|Picks which local IP to advertise (scores interfaces, prefers the default route)|
+|`mounts.rs`|Path <-> display-name mapping, path-traversal guard (`resolve`, `ResolveErr`), directory listing/stats|
+|`thumb.rs`|Checksums (`crc32_of`, `sha256_of`) + in-memory thumbnail cache|
+|`ziputil.rs`|The resumable-ZIP engine (byte-exact plan + emit)|
+|`pages.rs`|Serves the HTML/CSS/JS from `assets/` as embedded strings|
+|`auth.rs`|4-digit code auth, session cookies, brute-force lockout|
+|`console.rs`|The interactive `ls`/`rm`/`qr`/`q` REPL on stdin|
+|`banner.rs`|The terminal banner printed on startup / `qr` console command|
+|`update.rs`|`sharelan update` — reinstalls from the latest tagged GitHub release (SHA256-checked)|
+|`server.rs`|All the axum routes|
+|`cli.rs`|clap argument parsing|
+|`lib.rs`|The crate root plus `configure()` (fills the state from the CLI flags)|
 
-`lanshare/__init__.py` re-exports the public surface of all of the above (with `__all__`, so ruff
-doesn't flag the re-exports as unused) — this is what `tests/conftest.py`'s `import lanshare as L`
-relies on, and what keeps `L.ST`, `L.Handler`, etc. working exactly as before the split.
+**One deliberate wrinkle:** `src/lib.rs` exposes the modules so the integration tests in `tests/`
+can drive them directly; `src/main.rs` is a thin wrapper that parses the arguments and starts the
+server.
 
-**One deliberate wrinkle:** `tests/conftest.py` monkeypatches `L.fmt.log = lambda *a, **k: None` to
-silence server logging during tests. All `log(...)` call sites live in `httpserver.py`, and that
-module calls it as `fmt.log(...)` (via `from . import fmt`) rather than `from .fmt import log` —
-importing the bare name would bind a snapshot reference that the monkeypatch couldn't reach.
-Follow the same qualified-import pattern (`from . import fmt`, then `fmt.something(...)`) for any
-new cross-module call that tests might need to patch.
-
-- **`State` (`ST`)**, in `state.py` — single global object holding all cross-thread state: active
-  mounts, auth sessions/lockouts, CRC/SHA256/thumbnail/ZIP-plan caches, upload dir, revision
-  counter. Guarded by `ST.lock` where mutated concurrently. There is exactly one instance, shared
-  by every module via `from .state import ST`.
-- **Mounts** (`mounts.py`: `build_mounts`, `add_paths`, `remove_mount`) — the mapping from a
-  dropped filesystem path to the display name the recipient sees. Adding/removing paths while the
-  server is live goes through this and bumps `ST.revision` so connected clients' `/api/rev` poll
-  picks up the change.
-- **Path resolution** (`mounts.py`: `resolve`, `Denied`, `Missing`) — every incoming `p` query
-  param is resolved back against the mounts and must not escape them; this is the security
-  boundary for path traversal and outward-pointing symlinks. Always route new file-serving code
-  through `resolve()` rather than joining paths manually.
-- **Auth** (`auth.py`: `check_code`, `lock_left`, session cookies) — 4-digit code auth with per-IP
-  exponential-backoff lockout (`ST.fails`) plus a global failure counter (`ST.global_fails`) that
-  auto-rotates the code after too many attempts LAN-wide.
-- **ZIP engine** (`ziputil.py`: `build_zip_plan`, `emit_plan`, `StreamWriter`) — the resumable-ZIP
-  trick: for folders under `--zip-resume-limit` (default 20G), CRCs are precomputed and the exact
-  ZIP byte layout is planned up front so a `Range` request into the middle of the ZIP reproduces
-  byte-for-byte what a full download would have produced at that offset (this is what
-  `tests/test_zip.py` verifies). Above the limit, it falls back to a streaming (non-resumable) ZIP
-  and the UI offers a copyable URL list instead.
-- **HTTP layer** (`httpserver.py`: `Handler`, `Server`) — a `BaseHTTPRequestHandler` subclass with
-  hand-rolled routing in `do_GET`/`do_POST`/`do_PUT` (no framework). Routes split into page routes
-  (`/`, `/login`), JSON `/api/*` routes (list, rev, zipinfo, hash), and byte-serving routes (`/dl`,
-  `/zip`, `/thumb`, `/urls`, `/sums`, `/qr`). `pump()` uses `socket.sendfile` (zero-copy) with a
-  manual-copy fallback for platforms that don't support it. `/dl` supports `Range`/multi-range for
-  resumable downloads.
-- **Frontend** (`pages.py`: `page_html`, `login_page`) — the entire recipient-facing UI
-  (HTML/CSS/JS) is generated as inline strings served from these functions; there's no separate
-  static asset pipeline or build step.
-- **i18n** (`i18n.py`: `t()`, `get_lang()`, `flat_table()`, `LANGS`) — every recipient-facing
-  string (the JS SPA in `pages.py` plus the error/login messages `httpserver.py` sends via
-  `self.fail(status, key, **kwargs)`) is a translation key resolved against the `sl_lang` cookie
-  (default `en`). Translations live in `lanshare/locales/<code>.json` (flat `{key: string}` files,
-  `en.json` the required complete reference, others may be partial and fall back key-by-key to
-  English) — dropping in a new file adds a language with no code change, and `LANGS`/the header's
-  language-toggle button both reflect whatever files are present. The client embeds the same table
-  via `flat_table()` (next to `CFG`, the same way) so the JS SPA never duplicates strings.
-  CLI/console/banner output is not part of this system — it's plain, permanent English.
-- **Networking** (`network.py`: `find_addresses`, `_route_ip`, `_score`) — picks which local IP to
-  advertise in the QR/banner among multiple interfaces (VPN/Docker/Tailscale can all present
-  addresses), scoring candidates and preferring the one that matches the default route.
-- **Console loop** (`console.py`: `console_loop`) — the interactive `ls`/`rm`/`qr`/`q` REPL that
-  runs on stdin while the server thread serves requests, letting users add/remove shared paths
-  without restarting.
+- **`AppState`** (`state.rs`) — the single shared state object: active mounts, auth
+  sessions/lockouts, CRC/SHA256/thumbnail/ZIP-plan caches, the shared code, the revision counter.
+  `AppState::read`/`AppState::write` take a `std::sync::RwLock`; the lock is only ever held for a
+  few instructions — never across an `.await`.
+- **Mounts** (`mounts.rs`) — the mapping from a dropped filesystem path to the display name the
+  recipient sees. Adding/removing paths while the server is live bumps `Inner::revision` so
+  connected clients' `/api/rev` poll picks up the change.
+- **Path resolution** (`mounts.rs`: `resolve`) — every incoming `p` query param is resolved back
+  against the mounts and must not escape them; this is the security boundary for path traversal
+  and outward-pointing symlinks. Always route new file-serving code through `resolve()` rather
+  than joining paths manually. `realpath()` resolves symlinks and `..` for paths that don't exist
+  yet; `normpath()` collapses `.`/`..` lexically, the way Python's `os.path.normpath` does.
+- **Auth** (`auth.rs`) — 4-digit code auth with per-IP exponential-backoff lockout
+  (`Inner::fails`) plus a global failure counter (`Inner::global_fails`) that auto-rotates the
+  code after too many attempts LAN-wide.
+- **ZIP engine** (`ziputil.rs`) — the resumable-ZIP trick: for folders under `--zip-resume-limit`
+  (default 20G), CRCs are precomputed and the exact ZIP byte layout is planned up front so a
+  `Range` request into the middle of the ZIP reproduces byte-for-byte what a full download would
+  have produced at that offset (this is what `tests/test_zip.rs` verifies). Above the limit it
+  falls back to a streaming (non-resumable) ZIP that writes data descriptors.
+  **The local file header has no `reserved` field** — the layout is
+  `sig | version(2) | flags(2) | method(2) | time(2) | date(2) | crc(4) | csize(4) | usize(4) |
+  namelen(2) | extralen(2)`, exactly what Python's `zipfile` writes. The central directory *does*
+  have a reserved byte (after `extract_version`). Getting this wrong produces ZIPs that most
+  readers reject.
+- **HTTP layer** (`server.rs`) — an `axum` router with hand-written routing (no framework
+  magic). Routes split into page routes (`/`, `/login`), JSON `/api/*` routes (list, rev,
+  zipinfo, hash), and byte-serving routes (`/dl`, `/zip`, `/thumb`, `/urls`, `/sums`, `/qr`).
+  `/dl` supports `Range`/multi-range for resumable downloads.
+- **Frontend** (`pages.rs` + `assets/`) — the entire recipient-facing UI (HTML/CSS/JS) lives in
+  `assets/` and is embedded into the binary by `build.rs`. `pages.rs` fills the `__CFG__` and
+  `__STRINGS__` placeholders.
+- **i18n** (`i18n.rs`) — every recipient-facing string (the JS SPA plus the error/login messages
+  `server.rs` sends back) is a translation key resolved against the `sl_lang` cookie (default
+  `en`). Translations live in `assets/locales/<code>.json` (flat `{key: string}` files, `en.json`
+  the required complete reference, others may be partial and fall back key-by-key to English) —
+  dropping in a new file adds a language with no code change, but the binary has to be rebuilt.
+- **Networking** (`network.rs`) — picks which local IP to advertise in the QR/banner among
+  multiple interfaces (VPN/Docker/Tailscale can all present addresses), scoring candidates and
+  preferring the one that matches the default route.
+- **Console loop** (`console.rs`) — the interactive `ls`/`rm`/`qr`/`q` REPL that runs on stdin
+  while the server thread serves requests, letting users add/remove shared paths without
+  restarting. It is skipped when stdin isn't a terminal, or when the process isn't in the
+  foreground (reading from a background terminal would suspend the process).
 
 ## Test layout
 
-Tests spin up a real server on a random port per test (`tests/conftest.py:start`) rather than
-mocking the HTTP layer — prefer that pattern for new HTTP-facing tests.
+Integration tests spin up a real server on a random port per test (`tests/common/mod.rs:start`)
+rather than mocking the HTTP layer — prefer that pattern for new HTTP-facing tests.
 
-- `tests/test_unit.py` — pure functions: size formatting, `--max-upload` parsing, upload name
-  sanitization, `Range` header parsing, duplicate mount naming.
-- `tests/test_paths.py` — path security: `../`, absolute paths, outward symlinks, dotfiles,
-  in-progress `.part` files.
-- `tests/test_zip.py` — exact ZIP byte layout and that a resumed (ranged) fetch matches a
+- `tests/test_unit.rs` — pure functions: size formatting, `--max-upload` parsing, upload name
+  sanitization, `Range` header parsing, duplicate mount naming, add/remove paths while running.
+- `tests/test_paths.rs` — path security: `../`, Windows drive paths (`C:`), symlinks pointing
+  outside, dotfiles, in-progress `.part` files.
+- `tests/test_zip.rs` — exact ZIP byte layout and that a resumed (ranged) fetch matches a
   from-scratch fetch, ZIP64, unicode names, CRC caching.
-- `tests/test_http.py` — end-to-end over real HTTP: auth, QR-scan flow, rate limiting,
+- `tests/test_http.rs` — end-to-end over real HTTP: auth, QR-scan flow, rate limiting,
   Range/416/multi-range, ZIP resume, streaming-ZIP mode, uploads, size limits, read-only mode,
   `/sums`, `/urls`, `/qr`, `/thumb`.
+- `tests/test_console.rs` — the `ls`/`rm`/`qr`/`q` REPL.
+
+**Two gotchas when writing HTTP tests:**
+- `#[tokio::test]` defaults to a *single-threaded* runtime. The test client is blocking, so the
+  server task would never run — use `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]`.
+- The test client sends `Connection: close` and reads by `Content-Length`, so a request that the
+  server answers without reading the body (an upload error) would reset the connection. The
+  server drains the request body before answering an upload error for exactly that reason —
+  keep that behaviour if you touch the upload path.
+
+## Distribution
+
+- `.github/workflows/release.yml` — tests on Windows/macOS/Linux, then builds Windows x64, macOS
+  Intel + Apple Silicon, Linux x64 + ARM64 (musl) and uploads them to the GitHub release with
+  `SHA256SUMS`.
+- `install.sh` / `install.ps1` — download the prebuilt binary for the platform, verify its
+  SHA-256, put it on `PATH`, and remove the old Python installation.
+- `sharelan update` — downloads the newest release, checks its SHA-256 and replaces the binary in
+  place. A winget install is pointed at `winget upgrade sharelan` instead.
+- `packaging/winget/` — the manifest to submit to `microsoft/winget-pkgs` after the first release.
+- `Dockerfile` / `docker-compose.yaml` — the container image (build the Rust binary, ship it in a
+  slim image).

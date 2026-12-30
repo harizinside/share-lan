@@ -1,19 +1,24 @@
-FROM python:3.13-slim
+# Build the binary, then ship it in a slim image.
+FROM rust:1-slim-bookworm AS builder
 
-WORKDIR /app
+WORKDIR /src
+COPY Cargo.toml Cargo.lock build.rs ./
+COPY assets ./assets
+COPY src ./src
+RUN cargo build --release --locked && cp target/release/sharelan /sharelan
 
-COPY pyproject.toml ./
-COPY lanshare/ ./lanshare/
+FROM debian:bookworm-slim
 
-RUN pip install --no-cache-dir . \
-    && useradd --create-home --uid 1000 appuser \
-    && mkdir -p /data /uploads \
-    && chown -R appuser:appuser /data /uploads
+RUN useradd --create-home --uid 1000 appuser \
+    && mkdir -p /data \
+    && chown -R appuser:appuser /data
+
+COPY --from=builder /sharelan /usr/local/bin/sharelan
 
 VOLUME ["/data"]
 EXPOSE 8000
 
 USER appuser
 
-ENTRYPOINT ["lanshare"]
+ENTRYPOINT ["sharelan"]
 CMD ["/data", "--host", "0.0.0.0"]

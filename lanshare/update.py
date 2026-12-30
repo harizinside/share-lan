@@ -33,6 +33,16 @@ def latest_release_tag():
     return tag
 
 
+def _is_binary_release(tag):
+    """The Rust rewrite (v0.1.0+) ships a single binary, not a Python package."""
+    parts = tag.lstrip("v").split(".")
+    try:
+        version = (int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
+    except ValueError:
+        return False
+    return version >= (0, 1)
+
+
 def update():
     try:
         direct_url = json.loads(distribution("share-lan").read_text("direct_url.json") or "{}")
@@ -48,6 +58,21 @@ def update():
     except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
         print(f"Failed to fetch the latest release from GitHub: {exc}", file=sys.stderr)
         return 1
+    if _is_binary_release(tag):
+        # The Rust rewrite ships a single binary instead of a Python package,
+        # so there is nothing to pip-install - the installer replaces this install.
+        print(f"sharelan {tag} is the new single-binary version (no Python needed).")
+        print("Update with the installer instead - it replaces this installation:")
+        print("")
+        print(
+            "  macOS / Linux: curl -LsSf "
+            "https://raw.githubusercontent.com/harizinside/share-lan/main/install.sh | sh"
+        )
+        print(
+            "  Windows:       powershell -ExecutionPolicy ByPass -c "
+            '"irm https://raw.githubusercontent.com/harizinside/share-lan/main/install.ps1 | iex"'
+        )
+        return 0
     source_url = f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz"
 
     if importlib.util.find_spec("pip") is not None:

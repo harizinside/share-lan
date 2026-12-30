@@ -17,7 +17,7 @@
 # connect, use `network_mode: host` below (Linux only) so it sees the real
 # host network.
 services:
-  lanshare:
+  sharelan:
     image: ghcr.io/harizinside/share-lan:latest
     # Or build from local source instead of pulling from GHCR:
     # build: .

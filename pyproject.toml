@@ -46,3 +46,8 @@ quote-style = "double"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.hatch.build.targets.wheel.force-include]
+# The web UI and the translations live in assets/ so the Rust port and this Python
+# version always ship the same files.
+"assets" = "lanshare/assets"

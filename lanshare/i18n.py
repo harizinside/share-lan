@@ -3,7 +3,7 @@
 CLI/console/banner output is plain English with no switching — this module only covers text that
 reaches a browser: the SPA in pages.py and the error/login messages httpserver.py sends back.
 
-Translations live in lanshare/locales/<code>.json as flat {key: string} files, one per language —
+Translations live in assets/locales/<code>.json as flat {key: string} files, one per language —
 see that directory's own comment for how to add a new one. English (locales/en.json) is the
 required, complete reference; every other file may be partial, since any key it's missing just
 falls back to the English string.
@@ -14,7 +14,18 @@ from pathlib import Path
 
 DEFAULT_LANG = "en"
 
-_LOCALES_DIR = Path(__file__).parent / "locales"
+
+def _locales_dir():
+    """The locale files live in the repo's assets/ folder so the Rust port and this
+    Python version always ship the exact same translations."""
+    for base in (Path(__file__).resolve().parent.parent, Path(__file__).resolve().parent):
+        path = base / "assets" / "locales"
+        if path.is_dir():
+            return path
+    raise FileNotFoundError("assets/locales")
+
+
+_LOCALES_DIR = _locales_dir()
 
 
 def _load_locales():

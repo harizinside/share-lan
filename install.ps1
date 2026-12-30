@@ -1,62 +1,80 @@
-# Installer for lanshare (share-lan) — Windows PowerShell.
-# Only needs Python (>=3.9) already on the system. Doesn't install any other
-# package manager (uv, pipx, etc.) and doesn't need git.
+# Installer for share·lan (share-lan) — Windows PowerShell.
+# Downloads the prebuilt binary from the latest GitHub release. No Python, no
+# compiler, no package manager needed.
 #
 #   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/harizinside/share-lan/main/install.ps1 | iex"
 
 $ErrorActionPreference = "Stop"
 
-$RepoTarball = "https://github.com/harizinside/share-lan/archive/refs/heads/main.tar.gz"
-$InstallDir  = Join-Path $env:LOCALAPPDATA "lanshare"
-$VenvDir     = Join-Path $InstallDir "venv"
-$BinDir      = Join-Path $InstallDir "bin"
+$Repo = "harizinside/share-lan"
+$InstallDir = Join-Path $env:LOCALAPPDATA "sharelan"
+$OldDir = Join-Path $env:LOCALAPPDATA "lanshare"
+$BinDir = Join-Path $InstallDir "bin"
 
-function Find-Python {
-    foreach ($candidate in @("py", "python", "python3")) {
-        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
-        if (-not $cmd) { continue }
-        try {
-            $verOk = & $candidate -c "import sys; print(1 if sys.version_info >= (3, 9) else 0)" 2>$null
-        } catch {
-            continue
+function Fail($Message) {
+    Write-Host "✗ $Message" -ForegroundColor Red
+    exit 1
+}
+
+switch ($env:PROCESSOR_ARCHITECTURE) {
+    "AMD64" { $Asset = "sharelan-windows-x86_64.exe" }
+    "ARM64" { $Asset = "sharelan-windows-aarch64.exe" }
+    "x86"   { $Asset = "sharelan-windows-i686.exe" }
+    default { Fail "This architecture ($env:PROCESSOR_ARCHITECTURE) is not supported." }
+}
+
+Write-Host "-> Looking for the latest release…"
+$Headers = @{ "User-Agent" = "sharelan-installer"; "Accept" = "application/vnd.github+json" }
+$Tag = $null
+try {
+    $Releases = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/$Repo/releases?per_page=30"
+    foreach ($Release in $Releases) {
+        # Only the releases that ship a binary have a SHA256SUMS file.
+        if ($Release.assets | Where-Object { $_.name -eq "SHA256SUMS" }) {
+            $Tag = $Release.tag_name
+            break
         }
-        if ($verOk -eq "1") { return $candidate }
     }
-    return $null
+} catch {
+    Fail "Could not reach GitHub: $($_.Exception.Message)"
+}
+if (-not $Tag) { Fail "No release with a downloadable binary was found yet." }
+
+Write-Host "-> Downloading sharelan $Tag ($Asset)…"
+$Base = "https://github.com/$Repo/releases/download/$Tag"
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("sharelan-" + [System.Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
+try {
+    $Binary = Join-Path $Tmp $Asset
+    $Sums = Join-Path $Tmp "SHA256SUMS"
+    Invoke-WebRequest -Headers $Headers -Uri "$Base/$Asset" -OutFile $Binary
+    Invoke-WebRequest -Headers $Headers -Uri "$Base/SHA256SUMS" -OutFile $Sums
+
+    $Expected = (Get-Content $Sums | Where-Object { $_ -match "\s\*?$([regex]::Escape($Asset))\s*$" } |
+        ForEach-Object { ($_ -split "\s+")[0] } | Select-Object -First 1)
+    if (-not $Expected) { Fail "$Asset is not listed in SHA256SUMS." }
+    $Actual = (Get-FileHash -Algorithm SHA256 -Path $Binary).Hash.ToLower()
+    if ($Actual -ne $Expected.ToLower()) {
+        Fail "Checksum mismatch - the download was corrupted, nothing was installed."
+    }
+    Write-Host "-> Checksum verified." -ForegroundColor Green
+
+    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+    Copy-Item -Force $Binary (Join-Path $BinDir "sharelan.exe")
+} finally {
+    Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
 }
 
-$Python = Find-Python
-if (-not $Python) {
-    Write-Host "Python 3.9+ was not found on your system." -ForegroundColor Red
-    Write-Host ""
-    Write-Host "  Install it from https://python.org/downloads/ or the Microsoft Store," -ForegroundColor Red
-    Write-Host "  then run this installer again." -ForegroundColor Red
-    exit 1
+# The old Python install is replaced by the binary.
+if (Test-Path $OldDir) {
+    Write-Host "-> Removing the old Python installation…"
+    Remove-Item -Recurse -Force $OldDir -ErrorAction SilentlyContinue
 }
-
-Write-Host "-> Using $(& $Python --version) ($Python)"
-
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-
-Write-Host "-> Creating an isolated virtualenv at $VenvDir"
-& $Python -m venv $VenvDir
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Failed to create the virtualenv." -ForegroundColor Red
-    exit 1
+$OldBin = Join-Path $env:LOCALAPPDATA "lanshare\bin"
+if (Test-Path $OldBin) {
+    Remove-Item -Recurse -Force $OldBin -ErrorAction SilentlyContinue
 }
-
-$VenvPip = Join-Path $VenvDir "Scripts\pip.exe"
-$VenvLanshare = Join-Path $VenvDir "Scripts\lanshare.exe"
-
-Write-Host "-> Installing lanshare from $RepoTarball"
-& $VenvPip install --quiet --upgrade pip
-if ($LASTEXITCODE -ne 0) { throw "Failed to update pip." }
-& $VenvPip install --quiet --upgrade --force-reinstall $RepoTarball
-if ($LASTEXITCODE -ne 0) { throw "Failed to install sharelan." }
-
-New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-Copy-Item -Force $VenvLanshare (Join-Path $BinDir "lanshare.exe")
-Copy-Item -Force (Join-Path $VenvDir "Scripts\sharelan.exe") (Join-Path $BinDir "sharelan.exe")
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if (($UserPath -split ";") -notcontains $BinDir) {
@@ -67,6 +85,6 @@ if (($UserPath -split ";") -notcontains $BinDir) {
 $env:Path = "$env:Path;$BinDir"
 
 Write-Host ""
-Write-Host "lanshare installed at $BinDir\lanshare.exe" -ForegroundColor Green
+Write-Host "sharelan installed at $BinDir\sharelan.exe" -ForegroundColor Green
 Write-Host ""
 Write-Host "  Try: sharelan --help (update: sharelan update)"

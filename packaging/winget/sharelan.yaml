@@ -1,0 +1,35 @@
+# Created with help from wingetcreate
+# Maintainer: harizinside
+# InstallerType: portable - the binary is a single file, nothing is installed system-wide.
+PackageIdentifier: harizinside.ShareLan
+PackageVersion: 0.1.0
+DefaultLocale: en-US
+ManifestType: installer
+InstallerType: portable
+UpgradeBehavior: install
+ReleaseDate: 2026-12-30
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/harizinside/share-lan/releases/download/v0.1.0/sharelan-windows-x86_64.exe
+    InstallerSha256: REPLACE_WITH_THE_SHA256_FROM_THE_RELEASE
+PackageName: share·lan
+Publisher: harizinside
+PublisherUrl: https://github.com/harizinside/share-lan
+PublisherSupportUrl: https://github.com/harizinside/share-lan/issues
+PackageUrl: https://github.com/harizinside/share-lan
+License: MIT
+LicenseUrl: https://github.com/harizinside/share-lan/blob/main/LICENSE
+ShortDescription: Share files over a WiFi/LAN network
+Description: |-
+  share·lan shares files and folders over your own WiFi. Recipients scan a QR
+  code or type the address plus a 4-digit code - no cloud, no accounts, no app
+  to install. Downloads resume, folders can be sent as one ZIP, and files can
+  be uploaded back.
+Moniker: sharelan
+Tags:
+  - share
+  - lan
+  - transfer
+  - files
+  - p2p
+ReleaseNotesUrl: https://github.com/harizinside/share-lan/releases/tag/v0.1.0

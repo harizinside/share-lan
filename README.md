@@ -1,7 +1,7 @@
 # share·lan
 
 [![Release](https://img.shields.io/github/v/release/harizinside/share-lan)](https://github.com/harizinside/share-lan/releases/latest)
-[![Docker Publish](https://github.com/harizinside/share-lan/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/harizinside/share-lan/actions/workflows/docker-publish.yml)
+[![Docker Publish](https://img.shields.io/github/harizinside/share-lan/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/harizinside/share-lan/actions/workflows/docker-publish.yml)
 [![GHCR](https://img.shields.io/badge/ghcr.io-share--lan-2496ED?logo=docker&logoColor=white)](https://github.com/harizinside/share-lan/pkgs/container/share-lan)
 
 Share files over a single WiFi/LAN network. Recipients just **scan a QR code** (phone) or **type
@@ -9,7 +9,7 @@ the IP + a 4-digit code** (laptop). No cloud, no accounts, and recipients don't 
 anything — just a browser.
 
 ```bash
-uv run lanshare ~/Desktop/video.mp4
+sharelan ~/Desktop/video.mp4
 ```
 
 ![share·lan file list](docs/01-daftar.png)
@@ -17,16 +17,16 @@ uv run lanshare ~/Desktop/video.mp4
 **With no arguments, the server starts empty** — zero files exposed. You add paths later while
 the server keeps running (see the next section). This is deliberate: defaulting to the current
 folder is a trap that could expose your source code or home folder without you noticing. Want to
-share the current folder anyway? Say so explicitly: `uv run lanshare .`
+share the current folder anyway? Say so explicitly: `sharelan .`
 
 ## How to use it: the terminal as a drop zone
 
-Type `uv run lanshare ` (with a trailing space), then **drag files/folders from Finder into the
+Type `sharelan ` (with a trailing space), then **drag files/folders from Finder into the
 terminal window** — the path pastes itself in, spaces already escaped. Drop as many as you like,
 mixing files and folders is fine, then hit Enter.
 
 ```bash
-uv run lanshare ~/Desktop/video.mp4 ~/Documents/report.pdf ~/Holiday\ Photos/
+sharelan ~/Desktop/video.mp4 ~/Documents/report.pdf ~/Holiday\ Photos/
 ```
 
 What shows up in the terminal:
@@ -58,7 +58,7 @@ zero typing is needed.
 The server can start empty and get filled in later — the QR is scannable from the very start:
 
 ```bash
-uv run lanshare
+sharelan
 ```
 
 Once it's running, the terminal becomes the control surface. Drag a file/folder from Finder into
@@ -94,9 +94,7 @@ download starts immediately, no listing page in between.
 - Browse folders, search for files, list or grid view with thumbnails
 - Download a single file, or a whole folder at once as a ZIP
 - **Preview right in the browser** — click the eye icon: PDF, images, video, audio, and text
-  open in the browser's built-in viewer; Office formats (docx, xlsx, pptx, odt, rtf, etc.) render
-  to HTML via [GroupDocs.Viewer](https://pypi.org/project/groupdocs-viewer-net/) when it's
-  installed (`uv pip install groupdocs-viewer-net` or `uv run --extra viewer`)
+  open in the browser's built-in viewer
 - Click the QR button on any row → a large QR just for that item (great for pointing one file at
   someone's phone)
 - Stream video/audio right in the browser without downloading the whole file
@@ -125,8 +123,8 @@ On a phone, the listing reflows into one or two columns with larger touch target
 
 ## Large file transfers
 
-**Single-file downloads always resume.** It uses `Accept-Ranges` + `sendfile` (zero-copy in the
-kernel), so a connection that drops at 180 GB just continues instead of starting over.
+**Single-file downloads always resume.** The server answers `Range` requests, so a connection
+that drops at 180 GB just continues instead of starting over.
 
 **Folder ZIPs** have two modes, chosen automatically based on size:
 
@@ -149,7 +147,7 @@ that one needs retrying.
 ## Options
 
 ```
-lanshare [PATH ...]
+sharelan [PATH ...]
 
   (no PATH: server starts empty, paths are added later via the terminal)
 
@@ -174,8 +172,8 @@ lanshare [PATH ...]
   for 60 seconds, and each further failed round doubles the lockout (up to 15 minutes). Since
   changing IP on a LAN is trivial, there's also a global counter: 50 failures anywhere → the code
   is rotated automatically and a new QR is printed. Need it stricter? `--code-len 6`.
-- Every path is validated back against the folders you shared — `../` and symlinks pointing
-  outside are rejected.
+- Every path is validated back against the folders you shared — `../`, symlinks pointing outside
+  and Windows drive paths (`C:`) are rejected.
 - Uploaded filenames are sanitized (path components, `..`, control characters, Windows reserved
   names), plus a disk-space check.
 - **The access code is not a substitute for a VPN** — it only stops casual snooping from someone
@@ -194,18 +192,19 @@ lanshare [PATH ...]
 
 ## Technical notes
 
-The server is a plain Python package (folder `lanshare/`, one small module per responsibility —
-mounts, auth, HTTP, ZIP, pages, etc.), with dependencies (`qrcode`, `pillow`, `pypdfium2`)
-declared in `pyproject.toml` — `uv` handles installing them. Pillow is optional: without it,
-thumbnails are disabled and the UI falls back to icons, everything else works normally.
-`groupdocs-viewer-net` is also optional (`--extra viewer`): without it, Office-document preview is
-disabled and PDF/image/media still preview via the browser's built-in viewer. Everything else is
-stdlib.
+`sharelan` is a single Rust binary — no runtime, no interpreter, no dependencies to install. The
+server is [axum](https://github.com/tokio-rs/axum) on [tokio](https://tokio.rs); the web UI
+(HTML/CSS/JS) and the translations are embedded in the binary at build time. Image thumbnails are
+decoded in-process (`image`), and the QR code is generated by `qrcode`.
+
+Dropped compared to the Python version (v0.0.x): Office-document preview (it needed a native
+renderer) and PDF thumbnails. PDF, image, media and text previews still work through the
+browser's own viewer.
 
 ## Install with one line (no clone needed)
 
-Don't have this repo on your machine yet? This one-liner installs `lanshare` directly, needing
-only Python (no `uv`, `git`, or anything else required):
+Don't have this repo on your machine yet? This one-liner installs `sharelan` directly — it only
+needs `curl` (and `sha256sum` on Linux), no compiler, no Python, no `git`:
 
 macOS / Ubuntu / Fedora / other Linux:
 
@@ -219,36 +218,39 @@ Windows (PowerShell):
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/harizinside/share-lan/main/install.ps1 | iex"
 ```
 
-After that, just call `sharelan` (or the old alias `lanshare`) from any terminal.
+The installer downloads the binary for your platform, verifies its SHA-256 against the
+release's `SHA256SUMS`, puts it on your `PATH`, and removes the old Python installation.
+
+After that, just call `sharelan` from any terminal.
 
 ### Updating the app
-
-Starting with v0.0.2, update an existing install to the latest GitHub release:
 
 ```bash
 sharelan update
 sharelan --version
 ```
 
-`lanshare update` works too. If you're still on v0.0.1, re-run the one-line installer above once
-to get this new command.
-The update uses whichever Python installation is currently running; it needs an internet
-connection. Once it's done, restart the server so the new code takes effect.
-Editable install from the repo: use `git pull` then `uv sync`.
+`sharelan update` downloads the newest release, checks its SHA-256 and replaces the binary in
+place. If you installed it with winget, it points you at `winget upgrade sharelan` instead.
 Docker: use `docker compose pull` then `docker compose up -d`.
 To share a file/folder literally named `update`, write `sharelan ./update`.
 
-## Running without typing `uv run`
+### Coming from the Python version (v0.0.x)
 
-`pyproject.toml` registers `lanshare` as a global command. Install it once with `uv tool install`,
-and it can then be called directly from anywhere without `uv run`:
+The one-liner above installs the Rust rewrite. It replaces the old `lanshare`/`sharelan` Python
+install, so nothing has to be uninstalled by hand. The web UI, the flags, the URLs and the
+behaviour are the same — the only differences are the dropped Office preview and PDF thumbnails.
+
+## Building from source
+
+You need a Rust toolchain (1.80 or newer):
 
 ```bash
-uv tool install --editable .
-lanshare ~/Desktop/video.mp4
+git clone https://github.com/harizinside/share-lan.git
+cd share-lan
+cargo build --release
+./target/release/sharelan ~/Desktop/video.mp4
 ```
-
-`--editable` means code changes take effect immediately, with no reinstall needed.
 
 ## Running via Docker
 
@@ -281,29 +283,35 @@ docker run --rm -p 8000:8000 -v "$(pwd)/shared:/data" share-lan
 
 ## Contributing a translation
 
-The web UI's language toggle reads from `lanshare/locales/` — one flat JSON file per language
+The web UI's language toggle reads from `assets/locales/` — one flat JSON file per language
 (`en.json`, `id.json`, ...). To add a language: copy `en.json`, translate the values, save it as
 `<code>.json` in that folder, and it shows up in the toggle automatically — no code changes
-needed. See `lanshare/locales/README.md` for details; a partial translation is fine, since any key
-you skip just falls back to English.
+needed. The file is embedded in the binary, so a rebuild is needed to ship the new language. See
+`assets/locales/README.md` for details; a partial translation is fine, since any key you skip
+just falls back to English.
 
 ## Development
 
-Linting, formatting, and tests use the Astral tools (`ruff` + `pytest`, managed by `uv`):
-
 ```bash
-uv run --group dev ruff check .      # lint
-uv run --group dev ruff format .     # format
-uv run --group dev pytest            # tests
+cargo build              # build
+cargo test               # tests
+cargo clippy --all-targets
+cargo fmt --all
 ```
 
-109 tests, running in ~3 seconds, split across four files:
+131 tests, split across five files:
 
 | File | Covers |
 |---|---|
-| `tests/test_unit.py` | Size formatting, `--max-upload` parsing, upload-name sanitization, `Range` header parsing, duplicate mount naming |
-| `tests/test_paths.py` | Path security: `../`, absolute paths, symlinks pointing outside, dotfiles, `.part` files |
-| `tests/test_zip.py` | Exact ZIP byte layout, chunked fetches must be identical to a from-scratch fetch (**this is what guarantees resume**), ZIP64, unicode, CRC caching |
-| `tests/test_http.py` | End-to-end over HTTP: auth, scan flow, rate limiting, Range/416/multi-range, ZIP resume, streaming mode, uploads, size limits, read-only, `/sums`, `/urls`, `/qr`, `/thumb` |
+| `tests/test_unit.rs` | Size formatting, `--max-upload` parsing, upload-name sanitization, `Range` header parsing, duplicate mount naming |
+| `tests/test_paths.rs` | Path security: `../`, Windows drive paths, symlinks pointing outside, dotfiles, `.part` files |
+| `tests/test_zip.rs` | Exact ZIP byte layout, chunked fetches must be identical to a from-scratch fetch (**this is what guarantees resume**), ZIP64, unicode, CRC caching |
+| `tests/test_http.rs` | End-to-end over HTTP: auth, scan flow, rate limiting, Range/416/multi-range, ZIP resume, streaming mode, uploads, size limits, read-only, `/sums`, `/urls`, `/qr`, `/thumb` |
+| `tests/test_console.rs` | The `ls`/`rm`/`qr`/`q` REPL that runs while the server is up |
 
-Configuration lives in `pyproject.toml`.
+The crate is split into one module per responsibility (`src/mounts.rs`, `src/auth.rs`,
+`src/ziputil.rs`, `src/server.rs`, ...), and the web UI lives in `assets/` — embedded into the
+binary by `build.rs`.
+
+The Python implementation (v0.0.x) is still in the `lanshare/` folder on the `rust-rewrite`
+branch, so the two can be compared while the Rust version settles.

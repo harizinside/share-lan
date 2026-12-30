@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="__LANG__"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>__TITLE__</title>
+<style>__CSS__</style>
+</head><body>
+<div class="bgfx"></div>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="url(#g)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent2)"/>
+      </linearGradient></defs>
+      <circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="6" r="2.6"/><circle cx="18" cy="18" r="2.6"/>
+      <path d="m8.4 10.7 7.2-3.4M8.4 13.3l7.2 3.4"/>
+    </svg>
+    <span>share<b>·</b>lan</span>
+  </div>
+  <div class="spacer"></div>
+  <button class="chip" id="codeChip" data-i18n-title="header.code_chip_title">__CODE__ <small data-i18n="header.code_label">code</small></button>
+  <button class="iconbtn" id="qrTop" data-i18n-title="header.qr_top_title"></button>
+  <button class="iconbtn" id="themeBtn" data-i18n-title="header.theme_title"></button>
+  <button class="iconbtn txt" id="langBtn" data-i18n-title="header.lang_title">EN</button>
+</header>
+<main>
+  <div class="bar">
+    <nav class="crumbs" id="crumbs"></nav>
+    <div class="tools">
+      <label class="search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" data-i18n-ph="search.placeholder" data-i18n-aria="search.aria" placeholder="Search this folder…" aria-label="Search">
+      </label>
+      <button class="iconbtn" id="viewBtn" data-i18n-title="header.view_title"></button>
+    </div>
+  </div>
+  <div class="actions" id="folderActions"></div>
+  <div id="selbar"></div>
+  <div id="content" class="list"></div>
+</main>
+__UPLOAD__
+<div class="drop" id="drop"><div data-i18n="drop.hint">Drop here to send</div></div>
+<div class="modal" id="modal"><div class="sheet">
+  <h3 id="sheetTitle"></h3><p id="sheetSub"></p>
+  <div class="qrbox" id="qrbox"></div>
+  <div class="url" id="sheetUrl"></div>
+  <div class="row2">
+    <button id="sheetCopy" data-i18n="modal.copy_link">Copy link</button>
+    <button id="sheetOpen" class="primary" data-i18n="modal.open">Open</button>
+  </div>
+</div></div>
+<div class="modal pv" id="pvModal">
+  <div class="pvbox">
+    <header class="pvhead">
+      <b id="pvTitle"></b><small data-i18n="preview.unchanged_note">Preview — original file is unchanged</small>
+      <span class="pvspring"></span>
+      <button class="pvnav" id="pvPrev" data-i18n-title="preview.prev_title"></button>
+      <span id="pvCount" class="pvcount"></span>
+      <button class="pvnav" id="pvNext" data-i18n-title="preview.next_title"></button>
+      <button class="iconbtn" id="pvFull" data-i18n-title="preview.fullscreen_title">
+        <svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>
+      </button>
+      <a class="btn" id="pvDl" href="#" data-i18n="preview.download">Download</a>
+      <button class="iconbtn" id="pvClose" data-i18n-title="preview.close_title">✕</button>
+    </header>
+    <div class="pvbody">
+      <iframe id="pvFrame" data-i18n-title="preview.iframe_title" title="Document preview"></iframe>
+      <video id="pvVideo" controls controlsList="nofullscreen" playsinline webkit-playsinline preload="metadata" hidden></video>
+    </div>
+  </div>
+</div>
+<div class="toasts" id="toasts"></div>
+<script>__JS__</script>
+</body></html>
